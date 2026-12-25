@@ -30,12 +30,14 @@ pnpm --filter web test:e2e
 
 Current automated coverage includes API wiring/security/readiness/versioning/session failure behavior, atomic refresh-token rotation, request validation, frontend session restoration, safe AI response rendering, global route failure recovery, instructor workspace validation, publish readiness, Cloudinary signature determinism, nested ordering, autosave race handling, setup validation, and Playwright instructor authoring flows.
 
-The 2026-07-27 release audit measured 10.8% statement coverage for `web` and 36.04% for `Server`. Assessment submission/grading, real MongoDB/Redis integration, catalog/enrollment component behavior, and end-to-end critical learner flows remain release blockers.
+The 2026-07-27 release audit measured 10.8% statement coverage for `web` and 36.04% for `Server`. The current backend exercises disposable MongoDB through its integration tests. Real Redis integration, catalog/enrollment component behavior, and end-to-end critical learner flows still need separate release evidence.
 
 ## Required production test environments
 
 - Unit/component tests should run without shared external services.
-- Integration tests must use ephemeral MongoDB replica-set and Redis containers; this harness is not yet implemented.
+- GitHub CI starts a pinned disposable MongoDB replica set on loopback, checks for an elected primary, and removes its container and volumes after runs. Each backend test file gets a randomly named fixture database; cleanup refuses any other database.
+- Local backend tests run a disposable shared MongoMemoryServer by default. To use a separate disposable replica set instead, set `COGNEXA_TEST_MONGO_URI=mongodb://127.0.0.1:27019/cognexa-test`. Never point tests at a shared, development, or production database.
+- Dedicated real Redis integration remains unimplemented.
 - Contract tests must cover email, media, and AI providers with deterministic failure modes; coverage is incomplete.
 - E2E must seed users and courses through supported APIs; current browser coverage is limited to public/auth/instructor paths.
 - Performance testing must use synthetic data; no production load result exists.

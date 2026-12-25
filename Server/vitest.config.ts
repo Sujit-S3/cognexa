@@ -4,12 +4,17 @@ export default defineConfig({
   test: {
     include: ['src/**/*.test.ts'],
     exclude: ['dist/**', 'node_modules/**'],
+    env: {
+      NODE_ENV: 'test',
+      APP_ENV: 'test',
+      MONGODB_ATLAS_URI: 'mongodb://127.0.0.1:27019/cognexa-test',
+      SECRET_KEY: 'test-secret-key-that-is-at-least-32-characters-long',
+    },
     clearMocks: true,
     restoreMocks: true,
-    // One shared mongod for the whole run (see globalSetup.ts) instead of one per test file —
-    // avoids parallel files racing to download/start their own instance.
+    // CI uses a disposable replica set; local tests share one mongod (see globalSetup.ts).
     globalSetup: ['./src/__tests__/globalSetup.ts'],
-    // mongodb-memory-server downloads a mongod binary on first use in a fresh environment/CI cache.
+    // mongodb-memory-server may download a mongod binary on first use locally.
     hookTimeout: 60_000,
     coverage: {
       provider: 'v8',

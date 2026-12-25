@@ -68,9 +68,7 @@ export const getAssessmentForLearner = asyncHandler(async (req: Request, res: Re
     }),
   ])
 
-  const { questions, ...assessmentJson } = assessment.toJSON() as Record<string, unknown> & {
-    questions?: unknown[]
-  }
+  const { questions, ...assessmentJson } = assessment.toJSON()
 
   res.json({
     assessment: { ...assessmentJson, questionCount: questions?.length ?? 0 },
@@ -213,11 +211,12 @@ export const submitSubmission = asyncHandler(async (req: Request, res: Response)
   await submission.save()
   if (submission.status === 'graded') await evaluateCourseCompletion(course, submission.student)
 
-  const payload = submission.toJSON() as Record<string, unknown>
-  if (submission.status === 'graded' && submission.kind === 'quiz') {
-    payload.answerKey = buildAnswerKey(course, submission.courseAssessmentId)
-  }
-  res.json(payload)
+  res.json({
+    ...submission.toJSON(),
+    ...(submission.status === 'graded' && submission.kind === 'quiz'
+      ? { answerKey: buildAnswerKey(course, submission.courseAssessmentId) }
+      : {}),
+  })
 })
 
 export const getSubmission = asyncHandler(async (req: Request, res: Response) => {
@@ -233,9 +232,10 @@ export const getSubmission = asyncHandler(async (req: Request, res: Response) =>
     if (!isOwner) assertCourseRole(course, req.user!._id, req.user!.role, ['instructor', 'admin'])
   }
 
-  const payload = submission.toJSON() as Record<string, unknown>
-  if (course && revealsAnswerKey) {
-    payload.answerKey = buildAnswerKey(course, submission.courseAssessmentId)
-  }
-  res.json(payload)
+  res.json({
+    ...submission.toJSON(),
+    ...(course && revealsAnswerKey
+      ? { answerKey: buildAnswerKey(course, submission.courseAssessmentId) }
+      : {}),
+  })
 })

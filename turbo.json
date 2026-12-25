@@ -10,6 +10,8 @@
       "outputs": ["dist/**"]
     },
     "test": {
+      "cache": false,
+      "env": ["CI", "COGNEXA_TEST_MONGO_URI"],
       "dependsOn": ["^build"],
       "outputs": []
     },

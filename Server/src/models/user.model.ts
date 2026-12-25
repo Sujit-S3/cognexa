@@ -122,12 +122,11 @@ userSchema.statics.findByCredentials = async function (email: string, password: 
   return user
 }
 
-userSchema.pre('save', async function (next) {
+userSchema.pre('save', async function () {
   if (this.isModified('password')) {
     this.password = await bcrypt.hash(this.password, 10)
     if (!this.isNew) this.passwordChangedAt = new Date(Date.now() - 1000)
   }
-  next()
 })
 
 export const User = mongoose.model<UserAttrs, UserModel>('User', userSchema)

@@ -74,11 +74,10 @@ function effectiveInvitationStatus(invitation: Pick<InvitationAttrs, 'status' | 
 }
 
 function serializeInvitation(invitation: InvitationDocument) {
-  const value = invitation.toJSON() as Record<string, unknown>
   // The schema's `select: false` on `token` only governs query projection — a document that was
   // just `.create()`d or explicitly `.select('+token')`ed still carries it in memory, and toJSON()
   // doesn't know to drop it. Strip it here so the stored hash is never round-tripped to a client.
-  delete value.token
+  const { token: _token, ...value } = invitation.toJSON()
   return { ...value, status: effectiveInvitationStatus(invitation) }
 }
 

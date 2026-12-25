@@ -356,10 +356,11 @@ courseSchema.methods.getVideos = function (this: CourseDocument) {
 }
 
 courseSchema.statics.getCoursesWithPrivilege = async function (
+  this: CourseModelType,
   userId: Types.ObjectId | string,
   globalRole?: string
 ) {
-  const accessFilter =
+  const accessFilter: mongoose.QueryFilter<CourseAttrs> =
     globalRole === 'admin'
       ? {}
       : {
@@ -370,7 +371,7 @@ courseSchema.statics.getCoursesWithPrivilege = async function (
     .populate('enrollments.user createdBy', '_id name username email code photo')
     .sort({ updatedAt: -1 })
 
-  return courses.map((course: CourseDocument) => {
+  return courses.map((course) => {
     const coursePOJO = course.toJSON() as unknown as Record<string, unknown> & {
       enrollments?: Array<{ user: { _id: Types.ObjectId }; enrolledAs: string }>
       assessments?: Array<{

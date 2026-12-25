@@ -14,11 +14,19 @@ overrides:
   # which can bypass SSRF/trust-boundary checks in consumers (express-rate-limit's IP handling,
   # here) — pin past every patched advisory range.
   ip-address: '>=10.3.1'
-  undici: '>=7.29.0'
-  sharp: '>=0.35.4'
+  undici: '8.14.1'
+  sharp: '0.35.6'
   nodemailer: '>=9.1.0'
   js-yaml: '>=4.3.2'
   '@tiptap/core': '>=3.30.5'
+  # Patched floors from the required dependency audit. Keep transitive upgrades within compatible majors.
+  cross-spawn: '7.1.2'
+  source-map-js: '1.2.2'
+  follow-redirects: '1.16.3'
+  body-parser: '1.20.9'
+  systeminformation: '5.33.16'
+  parse5: '8.1.1'
+  vite: '8.4.6'
 
 allowBuilds:
   esbuild: true

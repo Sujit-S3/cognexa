@@ -1,0 +1,37 @@
+name: Generate disposable dependency lock candidate
+on:
+  push:
+    branches: [chore/cognexa-lock-candidate]
+permissions:
+  contents: read
+jobs:
+  lock:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 11.15.1
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
+        with:
+          node-version: '24'
+      - name: Generate candidate without dependency lifecycle scripts
+        run: pnpm install --lockfile-only --ignore-scripts
+        env:
+          MONGOMS_DISABLE_POSTINSTALL: 'true'
+      - name: Upload only candidate lock
+        uses: actions/upload-artifact@v4
+        with:
+          name: cognexa-lock-candidate
+          path: pnpm-lock.yaml
+          retention-days: 1
+      - name: Report public lock bytes and integrity
+        run: |
+          printf 'LOCK_DIGEST:'
+          git hash-object pnpm-lock.yaml
+          gzip -n -c pnpm-lock.yaml | base64 -w 120 | sed 's/^/LOCK_BYTES:/'
+      - name: Audit candidate
+        run: pnpm security:audit

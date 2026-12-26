@@ -43,7 +43,13 @@ test('built same-origin UI uses real API cookies and protected sessions', async 
   )
   await page.reload()
   await expect(page.getByRole('heading', { name: `Welcome back, ${name}` })).toBeVisible()
-  await page.getByTitle('Sign out').click()
+  const [logout] = await Promise.all([
+    page.waitForResponse((response) => response.url().endsWith('/api/v1/auth/logout')),
+    page.getByTitle('Sign out').click(),
+  ])
+  expect(logout.ok()).toBe(true)
+  await expect(page).toHaveURL('http://127.0.0.1:4401/')
+  expect((await context.cookies()).some((cookie) => cookie.name === 'cognexa_refresh')).toBe(false)
   await page.goto('/dashboard')
   await expect(page).toHaveURL(/\/auth\/login/)
 })

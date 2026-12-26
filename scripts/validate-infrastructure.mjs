@@ -149,7 +149,8 @@ for (const forbiddenBypass of ['--ignore-unfixed', '--ignorefile', 'continue-on-
 }
 for (const image of ['cognexa-server', 'cognexa-web', 'cognexa-hosted']) {
   const scan = new RegExp(`image --exit-code 1\\s+\\\\?\\s*--severity CRITICAL ${image}:`)
-  if (!scan.test(ciWorkflow)) throw new Error(`${image} must fail its vulnerability scan on critical findings`)
+  if (!scan.test(ciWorkflow))
+    throw new Error(`${image} must fail its vulnerability scan on critical findings`)
 }
 if ((ciWorkflow.match(/--exit-code 1/g) ?? []).length !== 3) {
   throw new Error('All three container vulnerability scans must fail on critical findings')
@@ -203,4 +204,6 @@ for (const [relativePath, contract] of versionContracts) {
   }
 }
 
-console.log(`Infrastructure validation passed for ${yamlFiles.length} YAML files and all three runtime images.`)
+console.log(
+  `Infrastructure validation passed for ${yamlFiles.length} YAML files and all three runtime images.`
+)

@@ -17,6 +17,7 @@ import { invitationsRouter, organizationsRouter } from './modules/organizations/
 import { metricsContentType, metricsMiddleware, renderMetrics } from './services/metrics.service'
 import { getDependencyHealth } from './services/health.service'
 import { asyncHandler } from './middleware/asyncHandler'
+import { mountHostedWeb } from './hostedWeb'
 
 const processStartedAt = new Date()
 
@@ -103,6 +104,11 @@ export function createApp(): Application {
         .send(await renderMetrics())
     })
   )
+
+  // The optional same-origin web shell does not replace or rate-limit API routes.
+  if (process.env.COGNEXA_WEB_DIST) {
+    mountHostedWeb(app, process.env.COGNEXA_WEB_DIST, env.CLIENT_URL)
+  }
 
   // Global API rate limiter applied to everything below the health check.
   app.use(apiRateLimiter)

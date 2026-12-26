@@ -87,3 +87,25 @@ $env:SECRET_KEY="your-32-character-secret"
 docker compose up --build
 ```
 The web app runs on `http://localhost:5173` and the API runs on `http://localhost:4000`.
+
+### Single-service hosted pilot (same origin)
+
+Build from the repository root using `docker/hosted.Dockerfile`. The image serves the built React
+application and the existing versioned Express API from one origin, preserving the host-only
+HttpOnly SameSite=Lax refresh cookie. The hosted shell rejects indexing until the owner verifies
+the public deployment. It does not change the API-only or existing Compose/Kubernetes setup.
+
+Use a dedicated empty MongoDB replica database and a scoped database account, isolated TLS Redis,
+a verified SMTP sender, and dedicated Cloudinary credentials. For a Render Free service, use
+an SMTP provider supporting STARTTLS on port 2525; common SMTP ports are blocked. Specify
+`CLIENT_URL` and `CORS_ALLOWED_ORIGINS` as the exact assigned HTTPS website origin, leave
+`COOKIE_DOMAIN` unset, generate separate strong `SECRET_KEY` and `METRICS_AUTH_TOKEN` values,
+set `REDIS_URL` and `MONGODB_ATLAS_URI`, and enter the SMTP and Cloudinary credential groups
+from `Server/.env.example` only in the provider's private environment dashboard. Keep
+`REDIS_REQUIRED=true` and `COOKIE_SECURE=true`. Enable `ai_tutor` only with the genuine
+AI gateway URL and key; otherwise use an empty `FEATURE_FLAGS` value and report AI unavailable.
+Set `COMMIT_SHA` to the reviewed commit if the hosting platform does not supply
+`RENDER_GIT_COMMIT`. The container applies existing additive migrations before startup; it does
+not seed privileged users. Deploy a single instance only. Health probe: `/health/ready`; verify
+database and Redis connected, then exercise login, reload, logout, actual email and uploads.
+Free-tier quotas and cold starts make this a small pilot, not a production SLA.

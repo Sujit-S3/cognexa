@@ -65,6 +65,21 @@ jobs:
       - run: pnpm security:audit
       - run: pnpm --filter web exec playwright install --with-deps chromium
       - run: pnpm test:e2e
+      - name: Verify built same-origin web and real API session
+        run: |
+          set -euo pipefail
+          VITE_API_URL=/api/v1 pnpm --filter web build
+          pnpm --filter cognexa-server build
+          PORT=4401 CLIENT_URL=http://127.0.0.1:4401 CORS_ALLOWED_ORIGINS=http://127.0.0.1:4401 \
+            COGNEXA_WEB_DIST="$PWD/web/dist" node Server/dist/server.js > "${RUNNER_TEMP}/cognexa-hosted.log" 2>&1 &
+          server_pid=$!
+          trap 'kill "$server_pid" 2>/dev/null || true' EXIT
+          for attempt in {1..60}; do
+            if curl --fail --silent http://127.0.0.1:4401/health/ready >/dev/null; then break; fi
+            sleep 2
+          done
+          curl --fail --silent http://127.0.0.1:4401/health/ready
+          pnpm --filter web exec playwright test --config playwright.same-origin.config.ts
       - name: Upload browser test evidence
         if: always()
         uses: actions/upload-artifact@v4
@@ -125,6 +140,15 @@ jobs:
             --build-arg APP_VERSION=ci --build-arg COMMIT_SHA=${{ github.sha }} \
             --build-arg VITE_API_URL=/api/v1 \
             --tag cognexa-web:${{ github.sha }} .
+      - name: Build hosted same-origin image
+        run: |
+          docker buildx build --load --file docker/hosted.Dockerfile \
+            --tag cognexa-hosted:${{ github.sha }} .
+      - name: Scan hosted image for critical vulnerabilities
+        run: |
+          docker run --rm -v /var/run/docker.sock:/var/run/docker.sock \
+            aquasec/trivy:0.58.2 image --exit-code 1 \
+            --severity CRITICAL cognexa-hosted:${{ github.sha }}
       - name: Scan API image for critical vulnerabilities
         run: |
           docker run --rm -v /var/run/docker.sock:/var/run/docker.sock \

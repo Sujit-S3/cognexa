@@ -1,5 +1,5 @@
 import nodemailer, { Transporter } from 'nodemailer'
-import { env, isEmailConfigured } from '../config/env'
+import { env, isDeployedEnvironment, isEmailConfigured } from '../config/env'
 import { logger } from '../config/logger'
 
 let transporter: Transporter | null = null
@@ -11,6 +11,7 @@ function getTransporter(): Transporter | null {
       host: env.SMTP_HOST,
       port: env.SMTP_PORT,
       secure: env.SMTP_PORT === 465,
+      requireTLS: isDeployedEnvironment && env.SMTP_PORT !== 465,
       auth: { user: env.SMTP_USER, pass: env.SMTP_PASS },
     })
   }

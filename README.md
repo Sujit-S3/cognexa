@@ -1,111 +1,148 @@
+![Cognexa — Connecting Knowledge, Empowering Minds](web/public/og.png)
+
 # Cognexa
 
-**Computer Science & Systems Engineering Student | Full-Stack & AI Developer**
+**An AI-powered Learning Management System I built end to end** — course authoring,
+learning, assessments, certificates, organizations, and an AI tutor, on one secure
+full-stack platform.
 
-## 1. What the project is
-Cognexa is a modern, scalable Learning Management System (LMS) designed for educational institutions, instructors, and learners. It features an AI-assisted learning gateway and an intuitive workspace that supports comprehensive course authoring, enrollments, and interactive assessments.
+[![CI](https://github.com/Sujit-S3/cognexa/actions/workflows/ci.yml/badge.svg)](https://github.com/Sujit-S3/cognexa/actions/workflows/ci.yml)
+![TypeScript](https://img.shields.io/badge/TypeScript-React%2019%20%2B%20Express-blue)
+![Tests](https://img.shields.io/badge/tests-270%20passing-brightgreen)
 
-## 2. What problem it solves
-Legacy LMS platforms often suffer from clunky course-building experiences and lack integrated AI capabilities for students. Cognexa solves this by providing a highly interactive, drag-and-drop curriculum builder with optimistic concurrency and debounced autosaves. It also safely integrates an AI tutor that assists learners in real-time, keeping API credentials secure on the backend.
+I'm **SURYA SUJIT S**, a Computer Science & Systems Engineering student and
+full-stack & AI developer. Cognexa is my flagship education platform: instructors
+build real courses, learners actually learn and get certified, and organizations
+manage their people — all on persisted data, no demo screens.
 
-## 3. What I personally built
-I engineered the entire platform using a modern Turborepo stack, including:
-- A responsive React 19 frontend utilizing TanStack Query for state management and caching.
-- An advanced curriculum builder with drag-and-drop lesson reordering, supporting seven different lesson types and dynamic quiz rubrics.
-- A secure Node.js/Express backend that proxies AI requests and manages user state through a robust MongoDB schema.
-- An authentication system utilizing rotating, opaque refresh tokens stored in secure `HttpOnly` cookies.
+## Why I built it
 
-## 4. Main features
-- **Instructor Workspace:** Complete authoring workflow with debounced autosave, optimistic concurrency, and direct Cloudinary media uploads.
-- **Advanced Curriculum Builder:** Nested drag-and-drop ordering, rich-text lesson types, quizzes, and assignment rubrics.
-- **AI-Assisted Learning:** Authenticated AI gateway for intelligent tutoring without exposing provider credentials to the client browser.
-- **Durable Sessions:** Rotating opaque refresh tokens with robust device session management.
-- **Role-Based Access Control:** Differentiated capabilities for Admins, Instructors, and Students.
-- **Performance Optimized:** Route-split frontend designed with a strict bundle budget.
+Legacy LMS platforms feel clunky to build courses in and bolt AI on as an
+afterthought. Cognexa fixes both: a drag-and-drop curriculum builder with
+debounced autosave and optimistic concurrency, plus an AI tutor served through
+an authenticated backend gateway so provider credentials never reach the browser.
 
-## 5. Architecture
-Cognexa uses a modular monolith backend and a modern React frontend, communicating via a versioned REST API. The codebase is managed within a Turborepo monorepo.
+## What it does
+
+- **Instructor workspace** — persisted course drafts, setup/SEO, signed
+  Cloudinary media uploads, review/publish/archive lifecycle, dashboard summaries.
+- **Curriculum builder** — nested drag-and-drop ordering, seven lesson types
+  (video, PDF, Markdown, rich text, external URL, YouTube, live-session),
+  quizzes with question pools and randomization, assignments with rubric criteria.
+- **Learner experience** — public catalog, enrollment, course player for every
+  lesson type, server-computed progress with resume, timed quiz attempts with
+  instant auto-grading, assignment submissions with attachments.
+- **Certificates** — automatic, idempotent issuance when a learner completes all
+  required lessons and passes every published assessment; on-demand PDF and
+  public verification by code.
+- **AI tutor** — authenticated, rate-limited, bounded server gateway with
+  HTML-safe rendering; in production it refuses to silently fall back to a mock.
+- **Organizations** — owner/admin/member roles, hashed time-limited email
+  invitations, assigning members to published courses, per-member progress
+  reporting, organization audit log.
+- **Admin console** — searchable user directory, activate/deactivate, role
+  changes with self-lockout guards, platform course oversight, audit log.
+- **Notifications** — in-app center for grading and certificate events, plus
+  password-recovery and invitation email when SMTP is configured.
+- **Security-first auth** — short-lived access tokens, rotating hashed refresh
+  sessions in `HttpOnly` cookies, session listing/revocation, RBAC for
+  students, instructors, and admins.
+
+The full supported surface (and what is deliberately not supported yet) is in
+[docs/CAPABILITIES.md](docs/CAPABILITIES.md).
+
+## Architecture
+
+A modular-monolith Express API and a route-split React frontend communicating
+over a versioned REST API, managed as a Turborepo monorepo.
+
 ```mermaid
 graph TD
     Client[Client Browser (Vite/React)] -->|REST| API[Node.js / Express API]
     API --> DB[(MongoDB Replica Set)]
+    API --> Redis[(Redis rate limiting)]
     API --> AIProvider[AI Model Provider]
     API --> CDN[Cloudinary CDN]
 ```
 
-## 6. Technology stack
-- **Frontend (`web/`):** React 19, Vite, TypeScript, React Router, TanStack Query, Zustand, Tailwind CSS
-- **Backend (`Server/src/`):** Node.js, Express, TypeScript, Zod, Pino
-- **Database:** MongoDB (Mongoose)
-- **Tooling:** Turborepo, pnpm
-- **Security:** Helmet, `HttpOnly` cookies, bcrypt
+| Layer    | Stack                                                                 |
+| -------- | --------------------------------------------------------------------- |
+| Frontend | React 19, Vite, TypeScript, React Router, TanStack Query, Zustand     |
+| Backend  | Node.js, Express, TypeScript, Zod, Pino                               |
+| Database | MongoDB (Mongoose), checksum-protected additive migrations            |
+| Tooling  | Turborepo, pnpm workspaces, Docker, Kubernetes overlays               |
+| Security | Helmet, `HttpOnly` cookies, bcrypt, gitleaks + CodeQL in CI           |
 
-## 7. Demo
-*(Add Live Demo link here if available)*
+## Quality, verified
 
-## 8. Screenshots
-*(Add screenshots of the Instructor Workspace, Curriculum Builder, and Course Player here)*
+- **270 automated tests passing** — 224 API unit/integration tests (against a
+  disposable MongoDB) and 46 web tests, plus a Playwright E2E suite covering
+  learner, instructor, admin, and organization journeys in CI.
+- Lint, typecheck, production build, Prettier, and infrastructure validation
+  all pass through one gate: `pnpm quality`.
+- CI runs quality, E2E, dependency, secret-scan, CodeQL, container, and
+  Kubernetes-manifest gates on every push.
 
-## 9. Installation
+## Run it locally
+
 ```bash
 git clone https://github.com/Sujit-S3/cognexa.git
 cd cognexa
 
-# Enable corepack and install dependencies
 corepack enable
-pnpm install
+pnpm install --frozen-lockfile
+
+# Configure environment (never commit real .env files)
+cp Server/.env.example Server/.env
+cp web/.env.example web/.env
 ```
 
-## 10. Environment variables
-Copy the example environment files and configure them:
+Set `SECRET_KEY` in `Server/.env` to a random string of at least 32 characters
+and point `MONGODB_ATLAS_URI` at your MongoDB. Then:
+
 ```bash
-copy Server\.env.example Server\.env
-copy web\.env.example web\.env
+pnpm dev        # web on http://localhost:5173, API on http://localhost:4000
+pnpm quality    # format, infra validation, lint, typecheck, tests, build
 ```
-Ensure `SECRET_KEY` in `Server/.env` is a random string of at least 32 characters. Do not use placeholder values in production.
 
-## 11. Testing
-Quality gates and tests are managed via Turborepo:
+Or with Docker Compose (MongoDB + Redis included):
+
 ```bash
-pnpm lint
-pnpm typecheck
-pnpm test
-pnpm --filter web test:e2e
-
-# Run the complete CI quality gate locally
-pnpm quality
+SECRET_KEY="your-32-character-secret" docker compose up --build
 ```
 
-## 12. Deployment
-You can run the entire Turborepo stack simultaneously for local development:
-```bash
-pnpm dev
-```
-Alternatively, use Docker Compose:
-```bash
-$env:SECRET_KEY="your-32-character-secret"
-docker compose up --build
-```
-The web app runs on `http://localhost:5173` and the API runs on `http://localhost:4000`.
+## Deployment status
 
-### Single-service hosted pilot (same origin)
+Cognexa is deploy-ready but not yet publicly hosted — I would rather say that
+plainly than link a dead demo. The repository ships multi-stage Docker images,
+Kubernetes base + staging/production overlays, and a single-service hosted
+pilot image (`docker/hosted.Dockerfile`) that serves the built React app and
+the versioned API from one origin, preserving the host-only `HttpOnly`
+SameSite=Lax refresh cookie.
 
-Build from the repository root using `docker/hosted.Dockerfile`. The image serves the built React
-application and the existing versioned Express API from one origin, preserving the host-only
-HttpOnly SameSite=Lax refresh cookie. The hosted shell rejects indexing until the owner verifies
-the public deployment. It does not change the API-only or existing Compose/Kubernetes setup.
+For a free hosted pilot (e.g. Render Free): use a dedicated empty MongoDB
+replica database with a scoped account, isolated TLS Redis, a verified SMTP
+sender (STARTTLS on port 2525; common SMTP ports are blocked there), and
+dedicated Cloudinary credentials. Set `CLIENT_URL` and `CORS_ALLOWED_ORIGINS`
+to the exact assigned HTTPS origin, leave `COOKIE_DOMAIN` unset, generate
+separate strong `SECRET_KEY` and `METRICS_AUTH_TOKEN` values, set `REDIS_URL`
+and `MONGODB_ATLAS_URI`, and enter the SMTP/Cloudinary groups from
+`Server/.env.example` only in the provider's private environment dashboard.
+Keep `REDIS_REQUIRED=true` and `COOKIE_SECURE=true`. Enable `ai_tutor` only
+with a genuine AI gateway URL and key; otherwise leave `FEATURE_FLAGS` empty.
+Deploy a single instance, probe `/health/ready`, then exercise login, reload,
+logout, real email, and uploads before calling it live. Free-tier quotas and
+cold starts make this a small pilot, not a production SLA. Full detail:
+[docs/DEPLOYMENT.md](docs/DEPLOYMENT.md) and
+[docs/PRODUCTION_READINESS.md](docs/PRODUCTION_READINESS.md).
 
-Use a dedicated empty MongoDB replica database and a scoped database account, isolated TLS Redis,
-a verified SMTP sender, and dedicated Cloudinary credentials. For a Render Free service, use
-an SMTP provider supporting STARTTLS on port 2525; common SMTP ports are blocked. Specify
-`CLIENT_URL` and `CORS_ALLOWED_ORIGINS` as the exact assigned HTTPS website origin, leave
-`COOKIE_DOMAIN` unset, generate separate strong `SECRET_KEY` and `METRICS_AUTH_TOKEN` values,
-set `REDIS_URL` and `MONGODB_ATLAS_URI`, and enter the SMTP and Cloudinary credential groups
-from `Server/.env.example` only in the provider's private environment dashboard. Keep
-`REDIS_REQUIRED=true` and `COOKIE_SECURE=true`. Enable `ai_tutor` only with the genuine
-AI gateway URL and key; otherwise use an empty `FEATURE_FLAGS` value and report AI unavailable.
-Set `COMMIT_SHA` to the reviewed commit if the hosting platform does not supply
-`RENDER_GIT_COMMIT`. The container applies existing additive migrations before startup; it does
-not seed privileged users. Deploy a single instance only. Health probe: `/health/ready`; verify
-database and Redis connected, then exercise login, reload, logout, actual email and uploads.
-Free-tier quotas and cold starts make this a small pilot, not a production SLA.
+## Documentation
+
+- [Capability matrix](docs/CAPABILITIES.md) — source of truth for the supported surface
+- [Architecture](docs/ARCHITECTURE.md) · [Engineering specification](docs/ENGINEERING_SPECIFICATION.md)
+- [Testing](docs/TESTING.md) · [Deployment](docs/DEPLOYMENT.md) · [Operations](docs/OPERATIONS.md)
+- [OpenAPI contract](docs/openapi.yaml) · [Security policy](SECURITY.md)
+
+## License
+
+Personal portfolio project by SURYA SUJIT S. All rights reserved.

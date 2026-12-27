@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react'
+import { useState } from 'react'
 import { Link, useParams } from 'react-router-dom'
 import { ArrowLeft } from 'lucide-react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
@@ -129,15 +129,12 @@ function GradingPanel({
   grading: boolean
   error: boolean
 }) {
-  const [points, setPoints] = useState<Record<string, number>>({})
-  const [feedback, setFeedback] = useState('')
-
-  useEffect(() => {
-    setPoints(
-      Object.fromEntries((submission.rubricScores ?? []).map((entry) => [entry.criterionId, entry.points]))
-    )
-    setFeedback(submission.feedback ?? '')
-  }, [submission.id, submission.rubricScores, submission.feedback])
+  // The parent keys this panel by submission id, so initial state is the
+  // saved grading for exactly this submission — no effect sync needed.
+  const [points, setPoints] = useState<Record<string, number>>(() =>
+    Object.fromEntries((submission.rubricScores ?? []).map((entry) => [entry.criterionId, entry.points]))
+  )
+  const [feedback, setFeedback] = useState(submission.feedback ?? '')
 
   const totalPossible = rubric.reduce((sum, criterion) => sum + criterion.points, 0)
   const totalAwarded = rubric.reduce(

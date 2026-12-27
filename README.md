@@ -176,3 +176,14 @@ The actual application was run locally with a disposable PostgreSQL database and
 ![Actual instructor workspace](docs/media/demo-instructor-dashboard.jpg)
 
 ![Actual administrator user-management view](docs/media/demo-admin-users.jpg)
+
+
+### Verified instructor and administrator actions
+
+After the workspace autosave repair, an actual instructor created a new draft, saved its subtitle and title through the real API, then reloaded the editor and found both persisted in PostgreSQL. In that disposable role-training database an administrator deactivated a fictional student, confirmed the state after refresh, and the student received HTTP 401 on a genuine login attempt. The administrator restored the same account; the student then signed in and the protected dashboard loaded successfully. No real users or provider services were affected.
+
+![Instructor draft title and subtitle persisted after reload](docs/media/demo-instructor-saved-draft.jpg)
+
+![Administrator deactivated fictional student](docs/media/demo-admin-deactivated-student.jpg)
+
+![Administrator restored fictional student](docs/media/demo-admin-restored-student.jpg)

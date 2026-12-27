@@ -292,3 +292,99 @@ describe('getDashboard', () => {
     void course
   })
 })
+
+describe('instructor workspace round trip', () => {
+  it('resaves a real database draft and optional nested curriculum without SQL nulls', async () => {
+    const instructor = await createUser()
+    const user = { _id: instructor.id, role: instructor.role }
+    const { createDraft, getWorkspace, saveWorkspace } =
+      await import('../modules/instructor/instructor.controller')
+    const { courseWorkspaceSchema } = await import('../modules/instructor/instructor.validation')
+    // Match the editable fields sent by web/src/services/api.ts. JSON round trip
+    // models the actual HTTP wire representation (undefined is omitted).
+    const editable = (workspace: Record<string, unknown>) => {
+      const keys = [
+        'draftVersion',
+        'name',
+        'subtitle',
+        'description',
+        'image',
+        'thumbnail',
+        'banner',
+        'category',
+        'tags',
+        'language',
+        'level',
+        'durationMinutes',
+        'prerequisites',
+        'pricing',
+        'seo',
+        'modules',
+        'assessments',
+      ]
+      return Object.fromEntries(keys.map((key) => [key, workspace[key]]))
+    }
+
+    const created = await invokeMiddleware<Record<string, unknown>>(
+      createDraft,
+      mockReq({ user, body: { name: 'Untitled course' } })
+    )
+    const wire = JSON.parse(JSON.stringify(created.body)) as Record<string, unknown>
+    const initial = courseWorkspaceSchema.parse(editable(wire))
+    expect(initial.image).toBeUndefined()
+    expect(initial.seo.slug).toBeUndefined()
+    const params = { courseId: String(wire.id) }
+
+    const lesson = { title: 'Read the introduction', type: 'markdown', order: 0, content: '# Welcome' }
+    const firstSave = courseWorkspaceSchema.parse({
+      ...initial,
+      subtitle: 'A practical lesson for beginners',
+      modules: [{ title: 'Foundations', order: 0, moduleItems: [lesson] }],
+      assessments: [
+        {
+          kind: 'quiz',
+          title: 'Checkpoint',
+          order: 0,
+          visibility: 'draft',
+          questions: [
+            {
+              prompt: 'Choose the right answer',
+              type: 'mcq',
+              options: ['A', 'B'],
+              correctAnswers: ['A'],
+              points: 1,
+            },
+          ],
+        },
+        {
+          kind: 'assignment',
+          title: 'Reflection',
+          order: 1,
+          visibility: 'draft',
+          rubric: [{ title: 'Clarity', points: 2 }],
+        },
+      ],
+    })
+    const saved = await invokeMiddleware<Record<string, unknown>>(
+      saveWorkspace,
+      mockReq({ user, params, body: firstSave })
+    )
+    expect(saved.body.subtitle).toBe('A practical lesson for beginners')
+    const read = await invokeMiddleware<Record<string, unknown>>(getWorkspace, mockReq({ user, params }))
+    const readWire = JSON.parse(JSON.stringify(read.body)) as Record<string, unknown>
+    const nextPayload = courseWorkspaceSchema.parse(editable(readWire))
+    expect(nextPayload.modules[0]!.moduleItems[0]!.url).toBeUndefined()
+    expect(nextPayload.assessments[0]!.questions[0]!.explanation).toBeUndefined()
+    expect(nextPayload.assessments[1]!.dueDate).toBeUndefined()
+    expect(nextPayload.assessments[1]!.rubric[0]!.description).toBeUndefined()
+
+    const resaved = await invokeMiddleware<Record<string, unknown>>(
+      saveWorkspace,
+      mockReq({ user, params, body: { ...nextPayload, name: 'Systems thinking' } })
+    )
+    expect(resaved.body.name).toBe('Systems thinking')
+    expect(resaved.body.subtitle).toBe('A practical lesson for beginners')
+    expect(resaved.body.draftVersion).toBeGreaterThan(Number(wire.draftVersion))
+    expect(() => courseWorkspaceSchema.parse({ ...nextPayload, image: 'invalid-url' })).toThrow()
+  })
+})

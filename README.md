@@ -156,3 +156,23 @@ cold starts make this a small pilot, not a production SLA. Full detail:
 ## License
 
 Personal portfolio project by SURYA SUJIT S. All rights reserved.
+
+
+## Verified frontend walkthrough
+
+These actual local React frontend captures show the public landing and its interactive progress presentation. The displayed learner and numbers are illustrative UI examples, not actual enrolled users or production analytics. This public-page preview did not authenticate or call paid providers.
+
+![Local public landing screen](docs/media/demo-landing.jpg)
+
+![Illustrative learning progress presentation](docs/media/demo-progress-preview.jpg)
+
+
+## Verified full-stack learner and role walkthrough
+
+The actual application was run locally with a disposable PostgreSQL database and password-protected Redis, then verified at the corrected server startup order. A fictional student registered, signed in, enrolled in a published course, completed a lesson, submitted a graded quiz (100% in this one-question example), returned to the persisted dashboard and signed out. Separate fictional instructor and admin accounts exercised their distinct role-specific dashboards and administrative course/user views. No production records were used. AI, email and external storage integrations are not exercised by this walkthrough.
+
+![Actual student quiz result](docs/media/demo-student-quiz-result.jpg)
+
+![Actual instructor workspace](docs/media/demo-instructor-dashboard.jpg)
+
+![Actual administrator user-management view](docs/media/demo-admin-users.jpg)

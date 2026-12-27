@@ -118,6 +118,27 @@ describe('AdminConsolePage', () => {
     expect(deactivateButton).toBeDisabled()
   })
 
+  it('shows Never for the database epoch sentinel while preserving a real last-seen date', async () => {
+    const actualDate = '2026-12-27T08:30:00.000Z'
+    mocks.listUsers.mockResolvedValue({
+      users: [
+        { ...selfUser, lastSeenAt: actualDate },
+        { ...otherUser, lastSeenAt: '1970-01-01T00:00:00.000Z' },
+      ],
+      total: 2,
+      page: 1,
+      limit: 20,
+    })
+    renderPage()
+
+    await screen.findByText('Ada Lovelace')
+    const neverRow = screen.getByRole('row', { name: /Ada Lovelace/ })
+    expect(within(neverRow).getByText('Never')).toBeInTheDocument()
+    const actualRow = screen.getByRole('row', { name: /Self Admin/ })
+    const formatter = new Intl.DateTimeFormat(undefined, { dateStyle: 'medium', timeStyle: 'short' })
+    expect(within(actualRow).getByText(formatter.format(new Date(actualDate)))).toBeInTheDocument()
+  })
+
   it('deactivates another user', async () => {
     mocks.updateUserStatus.mockResolvedValue({ ...otherUser, isActive: false })
     renderPage()

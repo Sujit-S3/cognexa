@@ -34,6 +34,11 @@ function formatDate(value?: string) {
   )
 }
 
+// The users table stores Unix epoch for accounts with no recorded activity.
+function formatLastSeenAt(value?: string) {
+  return value && Date.parse(value) === 0 ? 'Never' : formatDate(value)
+}
+
 export function AdminConsolePage() {
   const [tab, setTab] = useState<Tab>('users')
 
@@ -186,7 +191,7 @@ function UsersTab() {
                       {row.isActive ? 'Active' : 'Deactivated'}
                     </Badge>
                   </td>
-                  <td>{formatDate(row.lastSeenAt)}</td>
+                  <td>{formatLastSeenAt(row.lastSeenAt)}</td>
                   <td>
                     <button
                       type="button"

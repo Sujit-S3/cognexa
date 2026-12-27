@@ -24,6 +24,12 @@ All notable changes to Cognexa are documented here. Versions follow Semantic Ver
 
 ### Changed
 
+- Removed legacy committed `.env` files from the repository tree and hardened
+  `.gitignore` so environment files can never be tracked again (examples stay).
+- Quiz countdown and grading panel no longer sync state inside effects;
+  lint warnings reduced to the single react-hook-form library notice.
+- README rewritten with the real feature surface, verified test counts, and
+  honest deployment status instead of demo/screenshot placeholders.
 - Public catalog, course detail, and learner dashboard now show only API-backed data.
 - Deployed `ai_tutor` environments require a real authenticated AI gateway.
 - CI container scans fail on every critical finding without ignore files or unfixed-vulnerability bypasses.

@@ -12,21 +12,25 @@ import { GlassCard, Badge, Button } from '../../design'
 import styles from './QuizTakingPage.module.css'
 
 function useTimeRemaining(expiresAt?: string): number | null {
-  const [remaining, setRemaining] = useState<number | null>(null)
+  const compute = (target?: string) => (target ? Math.max(0, new Date(target).getTime() - Date.now()) : null)
+  const [state, setState] = useState<{ expiresAt?: string; remaining: number | null }>(() => ({
+    expiresAt,
+    remaining: compute(expiresAt),
+  }))
+
+  // A different attempt deadline resets the countdown during render
+  // (React's adjust-state-on-prop-change pattern) instead of in an effect.
+  if (state.expiresAt !== expiresAt) {
+    setState({ expiresAt, remaining: compute(expiresAt) })
+  }
 
   useEffect(() => {
-    if (!expiresAt) {
-      setRemaining(null)
-      return
-    }
-    const expiry = new Date(expiresAt).getTime()
-    const tick = () => setRemaining(Math.max(0, expiry - Date.now()))
-    tick()
-    const interval = window.setInterval(tick, 1_000)
+    if (!expiresAt) return
+    const interval = window.setInterval(() => setState({ expiresAt, remaining: compute(expiresAt) }), 1_000)
     return () => window.clearInterval(interval)
   }, [expiresAt])
 
-  return remaining
+  return state.remaining
 }
 
 function formatDuration(ms: number): string {

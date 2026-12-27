@@ -1,22 +1,28 @@
 import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest'
-import { Types } from 'mongoose'
+import { randomUUID } from 'node:crypto'
 
-process.env.MONGODB_ATLAS_URI ??= 'mongodb://localhost:27017/cognexa-test'
+process.env.DATABASE_URL ??= 'postgres://postgres:postgres@127.0.0.1:54329/cognexa_test'
 process.env.SECRET_KEY ??= 'test-secret-key-that-is-at-least-32-characters-long'
 process.env.NODE_ENV = 'test'
 
-let Course: typeof import('../models/course.model').Course
-let Achievement: typeof import('../models/achievement.model').Achievement
-let Notification: typeof import('../models/notification.model').Notification
+let getCourseById: typeof import('../repositories/courses').getCourseById
+let markItemComplete: typeof import('../repositories/courses').markItemComplete
+let findAchievement: typeof import('../repositories/misc').findAchievement
+let listAchievementsForUser: typeof import('../repositories/misc').listAchievementsForUser
+let listNotifications: typeof import('../repositories/misc').listNotifications
+let createSubmission: typeof import('../repositories/submissions').createSubmission
+let makeUser: typeof import('./fixtures').makeUser
+let makeCourse: typeof import('./fixtures').makeCourse
 let evaluateCourseCompletion: typeof import('../services/achievement.service').evaluateCourseCompletion
 let connectTestDb: typeof import('./testDb').connectTestDb
 let disconnectTestDb: typeof import('./testDb').disconnectTestDb
 let clearTestDb: typeof import('./testDb').clearTestDb
 
 beforeAll(async () => {
-  ;({ Course } = await import('../models/course.model'))
-  ;({ Achievement } = await import('../models/achievement.model'))
-  ;({ Notification } = await import('../models/notification.model'))
+  ;({ getCourseById, markItemComplete } = await import('../repositories/courses'))
+  ;({ findAchievement, listAchievementsForUser, listNotifications } = await import('../repositories/misc'))
+  ;({ createSubmission } = await import('../repositories/submissions'))
+  ;({ makeUser, makeCourse } = await import('./fixtures'))
   ;({ evaluateCourseCompletion } = await import('../services/achievement.service'))
   ;({ connectTestDb, disconnectTestDb, clearTestDb } = await import('./testDb'))
   await connectTestDb()
@@ -30,10 +36,10 @@ afterAll(async () => {
   await disconnectTestDb()
 })
 
-async function createCourse(studentId: Types.ObjectId) {
-  return Course.create({
+async function createCourse(studentId: string) {
+  return makeCourse({
     name: 'Systems Thinking',
-    createdBy: new Types.ObjectId(),
+    createdBy: randomUUID(),
     modules: [
       {
         title: 'Module 1',
@@ -63,39 +69,52 @@ async function createCourse(studentId: Types.ObjectId) {
   })
 }
 
+// Completion is a row per (enrollment, item) now, not an array on the course
+// document — mark each lesson through the repository and re-read the course so
+// evaluateCourseCompletion sees the persisted progress.
+async function completeAllLessons(course: Awaited<ReturnType<typeof createCourse>>, studentId: string) {
+  for (const item of course.modules[0]!.moduleItems) {
+    await markItemComplete(course.id, studentId, item.id)
+  }
+  return (await getCourseById(course.id))!
+}
+
+async function achievementsFor(courseId: string, studentId: string) {
+  const achievements = await listAchievementsForUser(studentId)
+  return achievements.filter(
+    (achievement) =>
+      typeof achievement.course === 'object' &&
+      achievement.course !== null &&
+      achievement.course.id === courseId
+  )
+}
+
 describe('evaluateCourseCompletion', () => {
   it('does not issue an achievement while lessons remain incomplete', async () => {
-    const student = new Types.ObjectId()
+    const student = (await makeUser())._id
     const course = await createCourse(student)
 
     await evaluateCourseCompletion(course, student)
 
-    expect(await Achievement.countDocuments({ course: course._id, user: student })).toBe(0)
+    expect(await achievementsFor(course._id, student)).toHaveLength(0)
   })
 
   it('does not issue an achievement while a published assessment is unpassed', async () => {
-    const student = new Types.ObjectId()
+    const student = (await makeUser())._id
     const course = await createCourse(student)
-    course.modules[0]!.moduleItems.forEach((item) => {
-      course.enrollments[0]!.completedItems.push(item._id)
-    })
-    await course.save()
+    const completedCourse = await completeAllLessons(course, student)
 
-    await evaluateCourseCompletion(course, student)
+    await evaluateCourseCompletion(completedCourse, student)
 
-    expect(await Achievement.countDocuments({ course: course._id, user: student })).toBe(0)
+    expect(await achievementsFor(course._id, student)).toHaveLength(0)
   })
 
   it('issues exactly one achievement with a certificate code once every requirement is met', async () => {
-    const { AssessmentSubmission } = await import('../models/assessmentSubmission.model')
-    const student = new Types.ObjectId()
+    const student = (await makeUser())._id
     const course = await createCourse(student)
-    course.modules[0]!.moduleItems.forEach((item) => {
-      course.enrollments[0]!.completedItems.push(item._id)
-    })
-    await course.save()
+    const completedCourse = await completeAllLessons(course, student)
 
-    await AssessmentSubmission.create({
+    await createSubmission({
       course: course._id,
       courseAssessmentId: course.assessments[0]!._id,
       kind: 'quiz',
@@ -110,30 +129,28 @@ describe('evaluateCourseCompletion', () => {
       assessmentTitleSnapshot: 'Checkpoint',
     })
 
-    await evaluateCourseCompletion(course, student)
+    await evaluateCourseCompletion(completedCourse, student)
 
-    const achievements = await Achievement.find({ course: course._id, user: student })
+    const achievements = await achievementsFor(course._id, student)
     expect(achievements).toHaveLength(1)
     expect(achievements[0]!.certificate).toMatch(/^CGX-/)
     expect(achievements[0]!.gradeLetter).toBe('A')
 
-    const notifications = await Notification.find({ user: student, type: 'certificate_issued' })
+    const notifications = (await listNotifications(student)).filter(
+      (notification) => notification.type === 'certificate_issued'
+    )
     expect(notifications).toHaveLength(1)
   })
 
   it('scores the certificate from the best graded attempt per assessment, not an average of every attempt', async () => {
-    const { AssessmentSubmission } = await import('../models/assessmentSubmission.model')
-    const student = new Types.ObjectId()
+    const student = (await makeUser())._id
     const course = await createCourse(student)
-    course.modules[0]!.moduleItems.forEach((item) => {
-      course.enrollments[0]!.completedItems.push(item._id)
-    })
-    await course.save()
+    const completedCourse = await completeAllLessons(course, student)
 
     // Attempt 1: failed (20%). Attempt 2: passed (95%). Only the best attempt should count
     // toward the certificate's score/grade — averaging both would understate it (58% -> 'F')
     // even though the learner's actual (and only passing) result was 95% (-> 'A').
-    await AssessmentSubmission.create({
+    await createSubmission({
       course: course._id,
       courseAssessmentId: course.assessments[0]!._id,
       kind: 'quiz',
@@ -147,7 +164,7 @@ describe('evaluateCourseCompletion', () => {
       submittedAt: new Date(),
       assessmentTitleSnapshot: 'Checkpoint',
     })
-    await AssessmentSubmission.create({
+    await createSubmission({
       course: course._id,
       courseAssessmentId: course.assessments[0]!._id,
       kind: 'quiz',
@@ -162,22 +179,19 @@ describe('evaluateCourseCompletion', () => {
       assessmentTitleSnapshot: 'Checkpoint',
     })
 
-    await evaluateCourseCompletion(course, student)
+    await evaluateCourseCompletion(completedCourse, student)
 
-    const achievement = await Achievement.findOne({ course: course._id, user: student }).orFail()
-    expect(achievement.score).toBe('95%')
-    expect(achievement.gradeLetter).toBe('A')
+    const achievement = await findAchievement(course._id, student)
+    expect(achievement).not.toBeNull()
+    expect(achievement!.score).toBe('95%')
+    expect(achievement!.gradeLetter).toBe('A')
   })
 
   it('is idempotent — re-evaluating an already-achieved course does not create a second record', async () => {
-    const { AssessmentSubmission } = await import('../models/assessmentSubmission.model')
-    const student = new Types.ObjectId()
+    const student = (await makeUser())._id
     const course = await createCourse(student)
-    course.modules[0]!.moduleItems.forEach((item) => {
-      course.enrollments[0]!.completedItems.push(item._id)
-    })
-    await course.save()
-    await AssessmentSubmission.create({
+    const completedCourse = await completeAllLessons(course, student)
+    await createSubmission({
       course: course._id,
       courseAssessmentId: course.assessments[0]!._id,
       kind: 'quiz',
@@ -192,9 +206,9 @@ describe('evaluateCourseCompletion', () => {
       assessmentTitleSnapshot: 'Checkpoint',
     })
 
-    await evaluateCourseCompletion(course, student)
-    await evaluateCourseCompletion(course, student)
+    await evaluateCourseCompletion(completedCourse, student)
+    await evaluateCourseCompletion(completedCourse, student)
 
-    expect(await Achievement.countDocuments({ course: course._id, user: student })).toBe(1)
+    expect(await achievementsFor(course._id, student)).toHaveLength(1)
   })
 })

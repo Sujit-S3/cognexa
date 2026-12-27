@@ -3,7 +3,7 @@
 ## Daily checks
 
 - API and web availability, SLO burn, p95 latency, 5xx rate, and Core Web Vitals.
-- MongoDB connections, replication, storage, slow queries, and backup freshness.
+- PostgreSQL connections, storage, slow queries, and backup freshness (Neon console + `pg_stat_statements` where available).
 - Redis availability, memory, rejected connections, and eviction count.
 - Deployment replica health, restarts, CPU throttling, memory, and pending pods.
 - Trace export, structured-log ingestion, certificate expiry, and unresolved alerts.
@@ -14,7 +14,7 @@
 | ---------------------- | ------------------------------------------------------ | --------------------------------- |
 | `/health/live`         | Process liveness, version, commit, and uptime          | Load balancer and operators       |
 | `/health/startup`      | Startup probe                                          | Cluster only                      |
-| `/health/ready`        | Required MongoDB and Redis readiness                   | Load balancer and operators       |
+| `/health/ready`        | Required PostgreSQL and Redis readiness                | Load balancer and operators       |
 | `/health/dependencies` | Required and optional provider-neutral dependency view | Operators; restrict at the edge   |
 | `/metrics`             | Prometheus metrics                                     | Bearer protected and cluster-only |
 
@@ -39,17 +39,17 @@ pnpm db:migrate:status
 pnpm db:migrate
 ```
 
-Do not edit a migration after it has been applied. The current critical-index migration has no destructive down migration; a code rollback retains compatible indexes.
+Do not edit a migration after it has been applied (checksums are verified). Migrations are additive SQL under `Server/drizzle/` with no destructive down migration; a code rollback retains the compatible schema. The runner uses `DATABASE_DIRECT_URL` when set, so Neon migrations bypass the pooler.
 
-Backups use MongoDB Database Tools available on the operator host:
+Backups use `pg_dump`/`pg_restore` available on the operator host (Neon point-in-time restore is the primary safety net):
 
 ```bash
-pnpm db:backup -- /secure/path/cognexa.archive.gz
-pnpm db:backup:verify -- /secure/path/cognexa.archive.gz
+pnpm db:backup -- /secure/path/cognexa.dump
+pnpm db:backup:verify -- /secure/path/cognexa.dump
 ```
 
 The archive is compressed, not application-encrypted. Store it only in an encrypted bucket with restricted IAM and retention controls.
 
 ## Capacity and maintenance
 
-Run load tests before changing HPA maximums or database pool sizes. Drain nodes through disruption budgets, one failure domain at a time. For provider maintenance, keep optional dependencies degraded rather than removing API readiness; required MongoDB or Redis failure removes the replica from traffic.
+Run load tests before changing HPA maximums or database pool sizes. Drain nodes through disruption budgets, one failure domain at a time. For provider maintenance, keep optional dependencies degraded rather than removing API readiness; required PostgreSQL or Redis failure removes the replica from traffic.

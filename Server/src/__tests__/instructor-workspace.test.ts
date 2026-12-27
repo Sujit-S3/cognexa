@@ -1,10 +1,10 @@
+import { randomUUID } from 'node:crypto'
 import { beforeAll, describe, expect, it } from 'vitest'
 
-process.env.MONGODB_ATLAS_URI ??= 'mongodb://localhost:27017/cognexa-test'
+process.env.DATABASE_URL ??= 'postgres://postgres:postgres@127.0.0.1:54329/cognexa_test'
 process.env.SECRET_KEY ??= 'test-secret-key-that-is-at-least-32-characters-long'
 process.env.NODE_ENV = 'test'
 
-let Course: typeof import('../models/course.model').Course
 let collectPublishIssues: typeof import('../modules/instructor/instructor.controller').collectPublishIssues
 let validateUploadIntent: typeof import('../modules/instructor/instructor.controller').validateUploadIntent
 let courseWorkspaceSchema: typeof import('../modules/instructor/instructor.validation').courseWorkspaceSchema
@@ -12,7 +12,6 @@ let createCourseDraftSchema: typeof import('../modules/instructor/instructor.val
 let signCloudinaryParameters: typeof import('../services/storage/cloudinary.service').signCloudinaryParameters
 
 beforeAll(async () => {
-  ;({ Course } = await import('../models/course.model'))
   ;({ collectPublishIssues, validateUploadIntent } =
     await import('../modules/instructor/instructor.controller'))
   ;({ courseWorkspaceSchema, createCourseDraftSchema } =
@@ -47,30 +46,33 @@ describe('instructor workspace domain', () => {
   })
 
   it('reports publish blockers for incomplete drafts and accepts complete course content', () => {
-    const draft = new Course({
+    const draft = {
       name: 'Untitled course',
-      createdBy: '507f1f77bcf86cd799439011',
+      description: '',
+      thumbnail: null,
+      category: null,
       tags: [],
-      prerequisites: [],
-      pricing: { model: 'free', amount: 0, currency: 'USD' },
+      language: 'English',
+      pricing: { model: 'free' as const, amount: 0, currency: 'USD' },
       seo: {},
       modules: [],
       assessments: [],
-    })
+    }
     expect(collectPublishIssues(draft)).toContain('Add a course title')
 
-    const ready = new Course({
+    const moduleId = randomUUID()
+    const itemId = randomUUID()
+    const ready = {
       name: 'Systems Thinking for Product Teams',
       description:
         'A practical course for applying systems thinking to complex product and organizational decisions.',
-      createdBy: '507f1f77bcf86cd799439011',
       thumbnail: { url: 'https://res.cloudinary.com/demo/image/upload/course.jpg' },
       category: 'Leadership',
       tags: ['systems-thinking'],
       language: 'English',
-      level: 'intermediate',
+      level: 'intermediate' as const,
       prerequisites: ['Product fundamentals'],
-      pricing: { model: 'free', amount: 0, currency: 'USD' },
+      pricing: { model: 'free' as const, amount: 0, currency: 'USD' },
       seo: {
         title: 'Systems Thinking for Product Teams',
         description: 'Learn practical systems thinking for complex product decisions.',
@@ -78,12 +80,16 @@ describe('instructor workspace domain', () => {
       },
       modules: [
         {
+          id: moduleId,
+          _id: moduleId,
           title: 'Foundations',
           order: 0,
           moduleItems: [
             {
+              id: itemId,
+              _id: itemId,
               title: 'Introduction',
-              type: 'markdown',
+              type: 'markdown' as const,
               order: 0,
               content: '# Welcome',
               isPreview: true,
@@ -92,9 +98,11 @@ describe('instructor workspace domain', () => {
         },
       ],
       assessments: [],
-    })
+    }
 
-    expect(ready.validateSync()).toBeUndefined()
+    // Mongoose validateSync() is gone with the models; the workspace contract
+    // schema is the validation gate for this shape now.
+    expect(() => courseWorkspaceSchema.parse(ready)).not.toThrow()
     expect(collectPublishIssues(ready)).toEqual([])
   })
 

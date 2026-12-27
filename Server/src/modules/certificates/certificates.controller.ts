@@ -1,14 +1,15 @@
 import { Request, Response } from 'express'
-import { Types } from 'mongoose'
-import { Achievement } from '../../models/achievement.model'
+import {
+  getAchievementByCertificateCode,
+  getAchievementById,
+  listAchievementsForUser,
+} from '../../repositories/misc'
 import { asyncHandler } from '../../middleware/asyncHandler'
 import { AppError } from '../../utils/AppError'
 import { renderCertificatePdf } from '../../services/certificate.service'
 
 export const getMyAchievements = asyncHandler(async (req: Request, res: Response) => {
-  const achievements = await Achievement.find({ user: req.user!._id })
-    .populate('course', 'name')
-    .sort({ finishedAt: -1 })
+  const achievements = await listAchievementsForUser(req.user!.id)
   res.json(achievements)
 })
 
@@ -16,26 +17,25 @@ export const downloadCertificatePdf = asyncHandler(async (req: Request, res: Res
   const { achievementId } = req.params
   if (!achievementId) throw new AppError(400, 'Missing certificate id')
 
-  const achievement = await Achievement.findById(achievementId)
-    .populate('user', 'name')
-    .populate('course', 'name')
-    .orFail(() => new AppError(404, 'Certificate not found'))
+  const achievement = await getAchievementById(achievementId)
+  if (!achievement) throw new AppError(404, 'Certificate not found')
 
-  // populate() resolves to null (not a throw) if the learner or course was since deleted — a
-  // certificate must stay downloadable indefinitely (see verifyCertificate's rationale), so a
-  // deleted referenced document degrades to a fallback label instead of a 500. A deleted-user
-  // certificate can only still be downloaded by an admin, since there's no learner left to own it.
-  const learner = achievement.user as unknown as { _id: Types.ObjectId; name: string } | null
-  const isOwner = learner != null && learner._id.toString() === req.user!._id.toString()
+  // The learner/course reference is null if either was since deleted (foreign keys are
+  // SET NULL precisely so this row survives) — a certificate must stay downloadable
+  // indefinitely (see verifyCertificate's rationale), so a deleted reference degrades to a
+  // fallback label instead of a 500. A deleted-user certificate can only still be downloaded
+  // by an admin, since there's no learner left to own it.
+  const learner = achievement.user && typeof achievement.user === 'object' ? achievement.user : null
+  const isOwner = learner != null && learner._id === req.user!.id
   if (!isOwner && req.user!.role !== 'admin') {
     throw new AppError(403, 'You cannot download this certificate')
   }
 
-  const course = achievement.course as unknown as { name: string } | null
+  const course = achievement.course && typeof achievement.course === 'object' ? achievement.course : null
 
   res.set({
     'content-type': 'application/pdf',
-    'content-disposition': `inline; filename="certificate-${achievement._id}.pdf"`,
+    'content-disposition': `inline; filename="certificate-${achievement.id}.pdf"`,
     'cache-control': 'private, no-store',
   })
 
@@ -51,20 +51,18 @@ export const downloadCertificatePdf = asyncHandler(async (req: Request, res: Res
 // Public, unauthenticated — a certificate's completion claim is meant to be verifiable by anyone
 // holding the code, the same way a paper certificate's authenticity can be checked.
 export const verifyCertificate = asyncHandler(async (req: Request, res: Response) => {
-  const achievement = await Achievement.findOne({ certificate: req.params.code })
-    .populate('user', 'name')
-    .populate('course', 'name')
+  const achievement = req.params.code ? await getAchievementByCertificateCode(req.params.code) : null
 
   if (!achievement) {
     res.status(404).json({ valid: false })
     return
   }
 
-  // populate() resolves to null (not a throw) if the learner or course was since deleted — this
-  // endpoint's whole point is staying verifiable indefinitely, so degrade to a fallback label
-  // instead of a 500 for the same reason as downloadCertificatePdf above.
-  const learner = achievement.user as unknown as { name: string } | null
-  const course = achievement.course as unknown as { name: string } | null
+  // The learner/course reference is null if either was since deleted — this endpoint's whole
+  // point is staying verifiable indefinitely, so degrade to a fallback label instead of a 500
+  // for the same reason as downloadCertificatePdf above.
+  const learner = achievement.user && typeof achievement.user === 'object' ? achievement.user : null
+  const course = achievement.course && typeof achievement.course === 'object' ? achievement.course : null
 
   res.json({
     valid: true,

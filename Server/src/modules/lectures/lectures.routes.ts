@@ -9,7 +9,12 @@ import * as lectures from './lectures.controller'
 export const lectureRouter = Router({ mergeParams: true })
 
 const createCommentSchema = z.object({ comment: z.string().trim().min(1).max(5_000) }).strict()
-const objectId = z.string().regex(/^[a-f\d]{24}$/i, 'Invalid identifier')
+const objectId = z
+  .string()
+  .regex(
+    /^(?:[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}|[a-f\d]{24})$/i,
+    'Invalid identifier'
+  )
 const lectureParamsSchema = z.object({ courseId: objectId }).strict()
 const moduleItemParamsSchema = z.object({ courseId: objectId, moduleItemId: objectId }).strict()
 const commentParamsSchema = z

@@ -51,6 +51,13 @@ export function invokeMiddleware<T = unknown>(
 }
 
 export function mockReq(overrides: Record<string, unknown> = {}): Request {
+  // Domain records carry both id and _id; partial user mocks in tests may set
+  // only one — mirror it so controllers reading either see the same identity.
+  const user = overrides.user as { id?: unknown; _id?: unknown } | undefined
+  if (user && typeof user === 'object') {
+    if (user.id === undefined && user._id !== undefined) user.id = String(user._id)
+    if (user._id === undefined && user.id !== undefined) user._id = String(user.id)
+  }
   return {
     get: () => undefined,
     params: {},

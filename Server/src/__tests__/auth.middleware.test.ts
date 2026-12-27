@@ -1,12 +1,12 @@
 import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest'
 import type { Request } from 'express'
 import jwt from 'jsonwebtoken'
-import { Types } from 'mongoose'
 import { invokeMiddleware } from './testHttp'
 
-// authenticate()/optionalAuthenticate() query the User model, which imports config/env.ts — env
-// vars must exist before that first import, so set them and defer the imports under test.
-process.env.MONGODB_ATLAS_URI ??= 'mongodb://localhost:27017/cognexa-test'
+// authenticate()/optionalAuthenticate() query the users repository, which imports
+// config/env.ts — env vars must exist before that first import, so set them and defer
+// the imports under test (Pattern B).
+process.env.DATABASE_URL ??= 'postgres://postgres:postgres@127.0.0.1:54329/cognexa_test'
 process.env.SECRET_KEY ??= 'test-secret-key-that-is-at-least-32-characters-long'
 process.env.NODE_ENV = 'test'
 
@@ -14,14 +14,16 @@ type AuthMiddleware = typeof import('../middleware/auth').authenticate
 
 let authenticate: AuthMiddleware
 let optionalAuthenticate: AuthMiddleware
-let User: typeof import('../models/user.model').User
+let updateUser: typeof import('../repositories/users').updateUser
+let makeUser: typeof import('./fixtures').makeUser
 let connectTestDb: typeof import('./testDb').connectTestDb
 let disconnectTestDb: typeof import('./testDb').disconnectTestDb
 let clearTestDb: typeof import('./testDb').clearTestDb
 
 beforeAll(async () => {
   ;({ authenticate, optionalAuthenticate } = await import('../middleware/auth'))
-  ;({ User } = await import('../models/user.model'))
+  ;({ updateUser } = await import('../repositories/users'))
+  ;({ makeUser } = await import('./fixtures'))
   ;({ connectTestDb, disconnectTestDb, clearTestDb } = await import('./testDb'))
   await connectTestDb()
 })
@@ -38,22 +40,18 @@ function mockReq(token?: string): Request {
   return { get: (name: string) => (name.toLowerCase() === 'authorization' ? token : undefined) } as Request
 }
 
-function signAccessToken(userId: Types.ObjectId, overrides: Record<string, unknown> = {}): string {
+function signAccessToken(userId: string, overrides: Record<string, unknown> = {}): string {
   return jwt.sign({ sub: userId.toString(), type: 'access', ...overrides }, process.env.SECRET_KEY!, {
     expiresIn: '15m',
   })
 }
 
 async function createActiveUser(overrides: Record<string, unknown> = {}) {
-  const suffix = new Types.ObjectId().toString()
-  return User.create({
-    username: `learner-${suffix}`,
+  return makeUser({
     name: 'Test Learner',
-    email: `learner-${suffix}@example.com`,
     password: 'correct horse battery staple',
-    mobile: '555-010-1234',
     ...overrides,
-  })
+  } as Parameters<typeof makeUser>[0])
 }
 
 describe('authenticate', () => {
@@ -89,8 +87,7 @@ describe('authenticate', () => {
   it('rejects a token that was explicitly invalidated (e.g. on logout)', async () => {
     const user = await createActiveUser()
     const signed = signAccessToken(user._id)
-    user.invalidatedTokens = [signed]
-    await user.save()
+    await updateUser(user._id, { invalidatedTokens: [signed] })
 
     const { res, next } = await invokeMiddleware(authenticate, mockReq(`Bearer ${signed}`))
 
@@ -102,8 +99,7 @@ describe('authenticate', () => {
     const user = await createActiveUser()
     // Sign as if issued one hour ago, then simulate a password change happening after that.
     const staleToken = signAccessToken(user._id, { iat: Math.floor(Date.now() / 1000) - 3_600 })
-    user.password = 'a completely different passphrase'
-    await user.save()
+    await updateUser(user._id, { password: 'a completely different passphrase' })
 
     const { res, next } = await invokeMiddleware(authenticate, mockReq(`Bearer ${staleToken}`))
 

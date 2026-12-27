@@ -1,8 +1,5 @@
 import crypto from 'crypto'
 import { Request, Response } from 'express'
-import { User } from '../../models/user.model'
-import { Session } from '../../models/session.model'
-import { Course } from '../../models/course.model'
 import { asyncHandler } from '../../middleware/asyncHandler'
 import { AppError } from '../../utils/AppError'
 import { sendPasswordResetEmail, sendWelcomeEmail } from '../../services/email.service'
@@ -16,6 +13,16 @@ import {
   revokeCurrentSession,
   rotateSession,
 } from '../../services/session.service'
+import {
+  createUser,
+  deleteUser,
+  findByCredentials,
+  findUserByEmail,
+  findUserByResetToken,
+  generateAuthToken,
+  updateUser,
+} from '../../repositories/users'
+import { deleteOwnedSession, deleteSessionsForUser, listActiveSessions } from '../../repositories/sessions'
 
 const hashToken = (token: string) => crypto.createHash('sha256').update(token).digest('hex')
 
@@ -25,8 +32,7 @@ export const sessionStatus = asyncHandler(async (req: Request, res: Response) =>
 
 export const register = asyncHandler(async (req: Request, res: Response) => {
   const { passwordConfirm: _passwordConfirm, ...body } = req.body
-  const user = new User({ ...body, code: Date.now() })
-  await user.save()
+  const user = await createUser({ ...body, code: Date.now() })
   const token = await issueSession(req, res, user)
 
   sendWelcomeEmail(user.email, user.name).catch(() => undefined)
@@ -36,7 +42,7 @@ export const register = asyncHandler(async (req: Request, res: Response) => {
 
 export const login = asyncHandler(async (req: Request, res: Response) => {
   try {
-    const user = await User.findByCredentials(req.body.email, req.body.password)
+    const user = await findByCredentials(req.body.email, req.body.password)
     const token = await issueSession(req, res, user)
     res.json({ user, token })
   } catch {
@@ -56,7 +62,7 @@ export const logout = asyncHandler(async (req: Request, res: Response) => {
 })
 
 export const logoutAll = asyncHandler(async (req: Request, res: Response) => {
-  await Session.deleteMany({ user: req.user!._id })
+  await deleteSessionsForUser(req.user!.id)
   clearRefreshCookie(res)
   res.json({ message: 'Signed out on all devices' })
 })
@@ -64,13 +70,11 @@ export const logoutAll = asyncHandler(async (req: Request, res: Response) => {
 export const listSessions = asyncHandler(async (req: Request, res: Response) => {
   const currentToken = currentRefreshToken(req)
   const currentHash = currentToken ? hashRefreshToken(currentToken) : undefined
-  const sessions = await Session.find({ user: req.user!._id, expiresAt: { $gt: new Date() } })
-    .select('+tokenHash')
-    .sort({ lastSeenAt: -1 })
+  const sessions = await listActiveSessions(req.user!.id)
 
   res.json(
     sessions.map((session) => ({
-      id: session._id,
+      id: session.id,
       userAgent: session.userAgent,
       lastSeenAt: session.lastSeenAt,
       expiresAt: session.expiresAt,
@@ -80,10 +84,7 @@ export const listSessions = asyncHandler(async (req: Request, res: Response) => 
 })
 
 export const revokeSession = asyncHandler(async (req: Request, res: Response) => {
-  const session = await Session.findOneAndDelete({
-    _id: requireParam(req, 'sessionId'),
-    user: req.user!._id,
-  }).select('+tokenHash')
+  const session = await deleteOwnedSession(requireParam(req, 'sessionId'), req.user!.id)
   if (!session) throw new AppError(404, 'Session not found')
 
   const currentToken = currentRefreshToken(req)
@@ -92,14 +93,15 @@ export const revokeSession = asyncHandler(async (req: Request, res: Response) =>
 })
 
 export const recoverPassword = asyncHandler(async (req: Request, res: Response) => {
-  const user = await User.findOne({ email: req.body.email })
+  const user = await findUserByEmail(req.body.email)
 
   // Respond identically whether or not the account exists — avoids user-enumeration.
   if (user) {
     const plainResetToken = crypto.randomBytes(32).toString('hex')
-    user.passwordResetToken = hashToken(plainResetToken)
-    user.passwordResetValidity = new Date(Date.now() + 15 * 60 * 1000)
-    await user.save({ validateBeforeSave: false })
+    await updateUser(user.id, {
+      passwordResetToken: hashToken(plainResetToken),
+      passwordResetValidity: new Date(Date.now() + 15 * 60 * 1000),
+    })
     sendPasswordResetEmail(user.email, plainResetToken).catch(() => undefined)
   }
 
@@ -107,27 +109,21 @@ export const recoverPassword = asyncHandler(async (req: Request, res: Response) 
 })
 
 export const verifyResetToken = asyncHandler(async (req: Request, res: Response) => {
-  const user = await User.findOne({
-    passwordResetToken: hashToken(requireParam(req, 'token')),
-    passwordResetValidity: { $gt: new Date() },
-  })
+  const user = await findUserByResetToken(hashToken(requireParam(req, 'token')))
   if (!user) throw new AppError(400, 'Password reset token is invalid or has expired')
   res.json({ valid: true })
 })
 
 export const resetPassword = asyncHandler(async (req: Request, res: Response) => {
-  const user = await User.findOne({
-    passwordResetToken: hashToken(requireParam(req, 'token')),
-    passwordResetValidity: { $gt: new Date() },
-  })
+  const user = await findUserByResetToken(hashToken(requireParam(req, 'token')))
   if (!user) throw new AppError(400, 'Password reset token is invalid or has expired')
 
-  user.password = req.body.password
-  user.passwordResetToken = undefined
-  user.passwordResetValidity = undefined
-  // The original controller never called save() here — the reset silently did nothing. Fixed.
-  await user.save()
-  await Session.deleteMany({ user: user._id })
+  await updateUser(user.id, {
+    password: req.body.password,
+    passwordResetToken: null,
+    passwordResetValidity: null,
+  })
+  await deleteSessionsForUser(user.id)
   clearRefreshCookie(res)
 
   res.json({ message: 'Your password has been updated.' })
@@ -138,31 +134,24 @@ export const getMe = asyncHandler(async (req: Request, res: Response) => {
 })
 
 export const updateMe = asyncHandler(async (req: Request, res: Response) => {
-  const user = req.user!
   const passwordChanged = typeof req.body.password === 'string'
-  Object.assign(user, req.body)
-  await user.save()
+  const user = await updateUser(req.user!.id, req.body)
+  if (!user) throw new AppError(404, 'User not found')
   const token = passwordChanged
     ? await (async () => {
-        await Session.deleteMany({ user: user._id })
+        await deleteSessionsForUser(user.id)
         return issueSession(req, res, user)
       })()
-    : await user.generateAuthToken()
+    : generateAuthToken(user)
   res.json({ user, token })
 })
 
 export const deleteMe = asyncHandler(async (req: Request, res: Response) => {
-  // .remove() was deprecated/removed upstream in modern Mongoose — use deleteOne() on the document.
-  await Session.deleteMany({ user: req.user!._id })
-  // Mirrors courses.controller.ts#deleteCourse's reverse-direction cleanup: a course's live
-  // enrollment roster must not keep a dangling reference to a deleted account (unlike Achievement/
-  // AuditLog historical records, which are deliberately left intact — see certificates.controller.ts
-  // and admin.controller.ts#getAuditLog).
-  await Course.updateMany(
-    { 'enrollments.user': req.user!._id },
-    { $pull: { enrollments: { user: req.user!._id } } }
-  )
-  await req.user!.deleteOne()
+  await deleteSessionsForUser(req.user!.id)
+  // Deleting the user row cascades enrollments/memberships/notifications, so
+  // no course roster keeps a dangling reference. Achievement/AuditLog history
+  // survives via ON DELETE SET NULL (see certificates/admin controllers).
+  await deleteUser(req.user!.id)
   clearRefreshCookie(res)
   res.json({ message: 'Account deleted' })
 })

@@ -1,5 +1,5 @@
 import { NextFunction, Request, Response } from 'express'
-import mongoose from 'mongoose'
+import { isDuplicateKeyError } from '../db/client'
 import { ZodError } from 'zod'
 import { AppError } from '../utils/AppError'
 import { logger } from '../config/logger'
@@ -9,13 +9,14 @@ export function notFoundHandler(req: Request, res: Response): void {
   res.status(404).json({ error: `Route ${req.method} ${req.originalUrl} not found`, requestId: req.id })
 }
 
-interface MongoDuplicateKeyError extends Error {
-  code: number
-  keyValue?: Record<string, unknown>
+function isValidationError(err: unknown): err is Error {
+  return Boolean(err) && typeof err === 'object' && (err as { name?: string }).name === 'ValidationError'
 }
 
-function isDuplicateKeyError(err: unknown): err is MongoDuplicateKeyError {
-  return Boolean(err) && typeof err === 'object' && (err as { code?: number }).code === 11000
+function isInvalidUuidError(err: unknown): boolean {
+  if (!err || typeof err !== 'object') return false
+  const candidate = err as { code?: string; cause?: unknown }
+  return candidate.code === '22P02' || isInvalidUuidError(candidate.cause)
 }
 
 export function errorHandler(err: unknown, req: Request, res: Response, _next: NextFunction): void {
@@ -24,13 +25,13 @@ export function errorHandler(err: unknown, req: Request, res: Response, _next: N
     return
   }
 
-  if (err instanceof mongoose.Error.ValidationError) {
-    res.status(422).json({ error: 'Validation failed', details: err.errors, requestId: req.id })
+  if (isValidationError(err)) {
+    res.status(422).json({ error: 'Validation failed', details: err.message, requestId: req.id })
     return
   }
 
-  if (err instanceof mongoose.Error.CastError) {
-    res.status(400).json({ error: `Invalid ${err.path}: ${String(err.value)}`, requestId: req.id })
+  if (isInvalidUuidError(err)) {
+    res.status(400).json({ error: 'Invalid identifier', requestId: req.id })
     return
   }
 
@@ -52,9 +53,7 @@ export function errorHandler(err: unknown, req: Request, res: Response, _next: N
   }
 
   if (isDuplicateKeyError(err)) {
-    res
-      .status(409)
-      .json({ error: 'A record with these values already exists', details: err.keyValue, requestId: req.id })
+    res.status(409).json({ error: 'A record with these values already exists', requestId: req.id })
     return
   }
 

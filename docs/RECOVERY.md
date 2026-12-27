@@ -6,7 +6,7 @@ Initial planning targets are RPO 15 minutes and RTO 2 hours for the learning cor
 
 ## Backup policy
 
-- MongoDB Atlas continuous backup plus daily snapshots, copied to a separate administrative boundary.
+- Neon point-in-time restore plus portable `pg_dump` archives copied to a separate administrative boundary.
 - Cloudinary asset retention/versioning according to the selected plan, plus export or source retention for business-critical originals.
 - Redis is not the system of record. Rate-limit counters may be lost; durable queues must define persistence and replay before they ship.
 - Kubernetes, CI workflows, monitoring rules, dashboards, and runbooks are version controlled.
@@ -23,7 +23,7 @@ Automated archive verification detects corruption and command-level readability.
 5. Compare snapshot time, completion time, missing writes, errors, and application version compatibility.
 6. Delete the isolated environment using the provider console after evidence is retained.
 
-Never test a restore over an existing database. The repository verification script uses `mongorestore --dryRun`; live restore execution remains an explicitly approved operator action.
+Never test a restore over an existing database. The repository verification script uses `pg_restore --list` plus a SHA-256 checksum; live restore execution remains an explicitly approved operator action.
 
 ## Regional or provider failure
 

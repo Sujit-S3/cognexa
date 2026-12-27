@@ -47,13 +47,13 @@ spec:
             runbook_url: https://github.com/Sujit-S3/cognexa/blob/main/docs/runbooks/HIGH_MEMORY.md
     - name: cognexa.dependencies
       rules:
-        - alert: CognexaMongoExporterUnavailable
-          expr: absent(mongodb_up{namespace="cognexa"}) or max(mongodb_up{namespace="cognexa"}) == 0
+        - alert: CognexaPostgresExporterUnavailable
+          expr: absent(pg_up{namespace="cognexa"}) or max(pg_up{namespace="cognexa"}) == 0
           for: 5m
           labels:
             severity: critical
           annotations:
-            summary: MongoDB health metrics are absent or unhealthy
+            summary: PostgreSQL health metrics are absent or unhealthy
             runbook_url: https://github.com/Sujit-S3/cognexa/blob/main/docs/runbooks/DATABASE_UNAVAILABLE.md
         - alert: CognexaRedisExporterUnavailable
           expr: absent(redis_up{namespace="cognexa"}) or max(redis_up{namespace="cognexa"}) == 0

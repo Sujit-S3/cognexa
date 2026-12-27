@@ -32,4 +32,4 @@ LABEL org.opencontainers.image.title="Cognexa API" \
   org.opencontainers.image.version=$APP_VERSION \
   org.opencontainers.image.revision=$COMMIT_SHA \
   org.opencontainers.image.source="https://github.com/Sujit-S3/cognexa"
-CMD ["node", "dist/server.js"]
+CMD ["sh", "-c", "node dist/operations/migrate.js up && exec node dist/server.js"]

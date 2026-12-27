@@ -1,10 +1,10 @@
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest'
-import { Types } from 'mongoose'
+import { randomUUID } from 'node:crypto'
 
 // organizations.controller.ts sends invitation email (email.service.ts) and imports config/env.ts
 // directly — env vars must exist before that first import, so set them and defer the imports
 // under test (Pattern B).
-process.env.MONGODB_ATLAS_URI ??= 'mongodb://localhost:27017/cognexa-test'
+process.env.DATABASE_URL ??= 'postgres://postgres:postgres@127.0.0.1:54329/cognexa_test'
 process.env.SECRET_KEY ??= 'test-secret-key-that-is-at-least-32-characters-long'
 process.env.NODE_ENV = 'test'
 
@@ -19,11 +19,18 @@ vi.mock('../services/email.service', async () => {
   return { ...actual, sendEmail: emailMocks.sendEmail }
 })
 
-let User: typeof import('../models/user.model').User
-let Organization: typeof import('../models/organization.model').Organization
-let Invitation: typeof import('../models/invitation.model').Invitation
-let Course: typeof import('../models/course.model').Course
-let AuditLog: typeof import('../models/auditLog.model').AuditLog
+let addOrganizationMember: typeof import('../repositories/organizations').addOrganizationMember
+let createInvitation: typeof import('../repositories/organizations').createInvitation
+let getInvitation: typeof import('../repositories/organizations').getInvitation
+let getOrganizationById: typeof import('../repositories/organizations').getOrganizationById
+let listInvitations: typeof import('../repositories/organizations').listInvitations
+let getCourseById: typeof import('../repositories/courses').getCourseById
+let createAuditLog: typeof import('../repositories/misc').createAuditLog
+let listOrganizationAuditLogs: typeof import('../repositories/misc').listOrganizationAuditLogs
+let deleteUser: typeof import('../repositories/users').deleteUser
+let findUserById: typeof import('../repositories/users').findUserById
+let makeUser: typeof import('./fixtures').makeUser
+let makeCourse: typeof import('./fixtures').makeCourse
 let organizations: typeof import('../modules/organizations/organizations.controller')
 let invokeMiddleware: typeof import('./testHttp').invokeMiddleware
 let mockReq: typeof import('./testHttp').mockReq
@@ -32,11 +39,12 @@ let disconnectTestDb: typeof import('./testDb').disconnectTestDb
 let clearTestDb: typeof import('./testDb').clearTestDb
 
 beforeAll(async () => {
-  ;({ User } = await import('../models/user.model'))
-  ;({ Organization } = await import('../models/organization.model'))
-  ;({ Invitation } = await import('../models/invitation.model'))
-  ;({ Course } = await import('../models/course.model'))
-  ;({ AuditLog } = await import('../models/auditLog.model'))
+  ;({ addOrganizationMember, createInvitation, getInvitation, getOrganizationById, listInvitations } =
+    await import('../repositories/organizations'))
+  ;({ getCourseById } = await import('../repositories/courses'))
+  ;({ createAuditLog, listOrganizationAuditLogs } = await import('../repositories/misc'))
+  ;({ deleteUser, findUserById } = await import('../repositories/users'))
+  ;({ makeUser, makeCourse } = await import('./fixtures'))
   organizations = await import('../modules/organizations/organizations.controller')
   ;({ invokeMiddleware, mockReq } = await import('./testHttp'))
   ;({ connectTestDb, disconnectTestDb, clearTestDb } = await import('./testDb'))
@@ -53,33 +61,36 @@ afterAll(async () => {
 
 async function createUser(
   role: 'student' | 'instructor' | 'admin' = 'student',
-  overrides: Record<string, unknown> = {}
+  overrides: Parameters<typeof makeUser>[0] = {}
 ) {
-  const suffix = new Types.ObjectId().toString()
-  return User.create({
-    username: `user-${suffix}`,
-    name: 'Test User',
-    email: `user-${suffix}@example.com`,
-    password: 'correct horse battery staple',
-    mobile: '555-010-1234',
-    role,
-    ...overrides,
-  })
+  return makeUser({ role, ...overrides })
 }
 
 function asReqUser(user: Awaited<ReturnType<typeof createUser>>) {
   return { _id: user._id, role: user.role }
 }
 
-// createOrganization mutates req.user!.organizations directly (like acceptInvitation does) —
-// it needs the real Mongoose document, not the reduced {_id, role} shape used elsewhere.
+// createOrganization and acceptInvitation read req.user!.id (and acceptInvitation also
+// req.user!.email) — pass the full user record, not the reduced {_id, role} shape used
+// elsewhere (mockReq mirrors id/_id, but not email).
 async function createOrgWithOwner(owner: Awaited<ReturnType<typeof createUser>>, name = 'Acme University') {
   const { res } = await invokeMiddleware<{ id: string }>(
     organizations.createOrganization,
     mockReq({ user: owner, body: { name } })
   )
   const body = (res.json as unknown as { mock: { calls: unknown[][] } }).mock.calls[0]![0] as { id: string }
-  return Organization.findById(body.id).orFail()
+  return (await getOrganizationById(body.id))!
+}
+
+// The plaintext invite token only ever travels in the email — capture it from the mocked
+// sendEmail call, exactly as a real invitee would receive it.
+function capturedInviteToken(): string {
+  const { html } = emailMocks.sendEmail.mock.calls.at(-1)![0] as { html: string }
+  return decodeURIComponent(html.match(/\/invitations\/([^"]+)"/)![1]!)
+}
+
+async function findInvitationByEmail(orgId: string, email: string) {
+  return (await listInvitations(orgId)).find((invitation) => invitation.email === email)
 }
 
 describe('createOrganization', () => {
@@ -89,10 +100,10 @@ describe('createOrganization', () => {
 
     expect(org.members).toHaveLength(1)
     expect(org.members[0]!.role).toBe('owner')
-    const refreshed = await User.findById(founder._id)
+    const refreshed = await findUserById(founder.id)
     expect(refreshed!.organizations.map((id) => id.toString())).toContain(org._id.toString())
 
-    const events = await AuditLog.find({ organization: org._id })
+    const events = await listOrganizationAuditLogs(org.id)
     expect(events.some((e) => e.action === 'organization.create')).toBe(true)
   })
 
@@ -109,8 +120,7 @@ describe('membership access control', () => {
     const owner = await createUser('instructor')
     const org = await createOrgWithOwner(owner)
     const member = await createUser('student')
-    org.members.push({ user: member._id, role: 'member', joinedAt: new Date() })
-    await org.save()
+    await addOrganizationMember(org.id, member.id, 'member')
 
     const { next } = await invokeMiddleware(
       organizations.inviteMember,
@@ -153,13 +163,12 @@ describe('invitation lifecycle', () => {
     )
 
     expect(emailMocks.sendEmail).toHaveBeenCalledTimes(1)
-    const { html } = emailMocks.sendEmail.mock.calls[0]![0] as { html: string }
-    const plainToken = decodeURIComponent(html.match(/\/invitations\/([^"]+)"/)![1]!)
+    const plainToken = capturedInviteToken()
 
-    const invitation = await Invitation.findOne({ organization: org._id }).orFail()
-    const storedHash = await Invitation.collection
-      .findOne<{ token: string }>({ _id: invitation._id }, { projection: { token: 1 } })
-      .then((doc) => doc!.token)
+    // The repository record carries the stored token value (the API response strips it —
+    // see the next test), so it can be compared against the emailed plaintext directly.
+    const invitation = await findInvitationByEmail(org.id, invitee.email)
+    const storedHash = invitation!.token
 
     const crypto = await import('crypto')
     expect(storedHash).toBe(crypto.createHash('sha256').update(plainToken).digest('hex'))
@@ -207,8 +216,7 @@ describe('invitation lifecycle', () => {
     const owner = await createUser('instructor')
     const org = await createOrgWithOwner(owner)
     const orgAdmin = await createUser('student')
-    org.members.push({ user: orgAdmin._id, role: 'admin', joinedAt: new Date() })
-    await org.save()
+    await addOrganizationMember(org.id, orgAdmin.id, 'admin')
 
     const { next } = await invokeMiddleware(
       organizations.inviteMember,
@@ -219,7 +227,7 @@ describe('invitation lifecycle', () => {
       })
     )
     expect(next.mock.calls[0]![0]).toMatchObject({ statusCode: 403 })
-    expect(await Invitation.countDocuments({ organization: org._id })).toBe(0)
+    expect(await listInvitations(org.id)).toHaveLength(0)
   })
 
   it('404s for a token that does not match any stored invitation', async () => {
@@ -234,6 +242,7 @@ describe('invitation lifecycle', () => {
     const owner = await createUser('instructor')
     const org = await createOrgWithOwner(owner)
     const invitee = await createUser('student')
+    emailMocks.sendEmail.mockClear()
 
     const { res: inviteRes } = await invokeMiddleware(
       organizations.inviteMember,
@@ -245,15 +254,9 @@ describe('invitation lifecycle', () => {
     )
     expect(inviteRes.status).toHaveBeenCalledWith(201)
 
-    // Reach into the audit log's metadata is not how the real client gets the token (only the
-    // email has it) — instead, drive acceptance the same way the controller itself validates:
-    // mint a token, hash it the same way, and store it directly to simulate "the email arrived".
-    const crypto = await import('crypto')
-    const plainToken = 'integration-test-token'
-    await Invitation.updateOne(
-      { organization: org._id, email: invitee.email },
-      { $set: { token: crypto.createHash('sha256').update(plainToken).digest('hex') } }
-    )
+    // The real client only gets the token from the email — capture the emailed plaintext
+    // from the mocked sendEmail call and accept with it, end to end.
+    const plainToken = capturedInviteToken()
 
     const { body: preview } = await invokeMiddleware<{ status: string; email: string }>(
       organizations.getInvitationByToken,
@@ -268,14 +271,14 @@ describe('invitation lifecycle', () => {
     )
     expect(acceptRes.json).toHaveBeenCalled()
 
-    const updatedOrg = await Organization.findById(org._id).orFail()
+    const updatedOrg = (await getOrganizationById(org.id))!
     expect(
       updatedOrg.members.some((m) => m.user.toString() === invitee._id.toString() && m.role === 'admin')
     ).toBe(true)
-    const refreshedInvitee = await User.findById(invitee._id)
+    const refreshedInvitee = await findUserById(invitee.id)
     expect(refreshedInvitee!.organizations.map((id) => id.toString())).toContain(org._id.toString())
 
-    const invitation = await Invitation.findOne({ organization: org._id, email: invitee.email })
+    const invitation = await findInvitationByEmail(org.id, invitee.email)
     expect(invitation!.status).toBe('accepted')
   })
 
@@ -284,6 +287,7 @@ describe('invitation lifecycle', () => {
     const org = await createOrgWithOwner(owner)
     const invitee = await createUser('student')
     const intruder = await createUser('student')
+    emailMocks.sendEmail.mockClear()
 
     await invokeMiddleware(
       organizations.inviteMember,
@@ -294,12 +298,7 @@ describe('invitation lifecycle', () => {
       })
     )
 
-    const crypto = await import('crypto')
-    const plainToken = 'mismatch-test-token'
-    await Invitation.updateOne(
-      { organization: org._id, email: invitee.email },
-      { $set: { token: crypto.createHash('sha256').update(plainToken).digest('hex') } }
-    )
+    const plainToken = capturedInviteToken()
 
     const { next } = await invokeMiddleware(
       organizations.acceptInvitation,
@@ -315,13 +314,12 @@ describe('invitation lifecycle', () => {
 
     const crypto = await import('crypto')
     const plainToken = 'expired-test-token'
-    await Invitation.create({
-      organization: org._id,
+    await createInvitation({
+      organization: org.id,
       email: invitee.email,
       role: 'member',
       token: crypto.createHash('sha256').update(plainToken).digest('hex'),
-      status: 'pending',
-      invitedBy: owner._id,
+      invitedBy: owner.id,
       expiresAt: new Date(Date.now() - 1_000),
     })
 
@@ -332,7 +330,7 @@ describe('invitation lifecycle', () => {
     expect(body.status).toBe('expired')
 
     // The row itself is untouched — still 'pending' in storage, per the no-TTL-sweep design.
-    const stored = await Invitation.findOne({ organization: org._id, email: invitee.email })
+    const stored = await findInvitationByEmail(org.id, invitee.email)
     expect(stored!.status).toBe('pending')
 
     const { next } = await invokeMiddleware(
@@ -367,7 +365,7 @@ describe('invitation lifecycle', () => {
       })
     )
 
-    expect((await Invitation.findById(invitationBody.id))!.status).toBe('revoked')
+    expect((await getInvitation(org.id, invitationBody.id))!.status).toBe('revoked')
   })
 })
 
@@ -376,10 +374,7 @@ describe('member management', () => {
     const owner = await createUser('instructor')
     const org = await createOrgWithOwner(owner)
     const member = await createUser('student')
-    org.members.push({ user: member._id, role: 'member', joinedAt: new Date() })
-    await org.save()
-    member.organizations.push(org._id)
-    await member.save()
+    await addOrganizationMember(org.id, member.id, 'member')
 
     await invokeMiddleware(
       organizations.updateMemberRole,
@@ -389,7 +384,7 @@ describe('member management', () => {
         body: { role: 'admin' },
       })
     )
-    const afterRoleChange = await Organization.findById(org._id).orFail()
+    const afterRoleChange = (await getOrganizationById(org.id))!
     expect(afterRoleChange.members.find((m) => m.user.toString() === member._id.toString())!.role).toBe(
       'admin'
     )
@@ -401,9 +396,9 @@ describe('member management', () => {
         user: asReqUser(owner),
       })
     )
-    const afterRemoval = await Organization.findById(org._id).orFail()
+    const afterRemoval = (await getOrganizationById(org.id))!
     expect(afterRemoval.members.some((m) => m.user.toString() === member._id.toString())).toBe(false)
-    const refreshedMember = await User.findById(member._id)
+    const refreshedMember = await findUserById(member.id)
     expect(refreshedMember!.organizations.map((id) => id.toString())).not.toContain(org._id.toString())
   })
 
@@ -411,8 +406,7 @@ describe('member management', () => {
     const owner = await createUser('instructor')
     const org = await createOrgWithOwner(owner)
     const orgAdmin = await createUser('student')
-    org.members.push({ user: orgAdmin._id, role: 'admin', joinedAt: new Date() })
-    await org.save()
+    await addOrganizationMember(org.id, orgAdmin.id, 'admin')
 
     const { next } = await invokeMiddleware(
       organizations.updateMemberRole,
@@ -424,7 +418,7 @@ describe('member management', () => {
     )
     expect(next.mock.calls[0]![0]).toMatchObject({ statusCode: 403 })
 
-    const unchanged = await Organization.findById(org._id).orFail()
+    const unchanged = (await getOrganizationById(org.id))!
     expect(unchanged.members.find((m) => m.user.toString() === orgAdmin._id.toString())!.role).toBe('admin')
   })
 
@@ -432,8 +426,7 @@ describe('member management', () => {
     const owner = await createUser('instructor')
     const org = await createOrgWithOwner(owner)
     const orgAdmin = await createUser('student')
-    org.members.push({ user: orgAdmin._id, role: 'admin', joinedAt: new Date() })
-    await org.save()
+    await addOrganizationMember(org.id, orgAdmin.id, 'admin')
 
     const removeAttempt = await invokeMiddleware(
       organizations.removeMember,
@@ -454,7 +447,7 @@ describe('member management', () => {
     )
     expect(demoteAttempt.next.mock.calls[0]![0]).toMatchObject({ statusCode: 403 })
 
-    const unchanged = await Organization.findById(org._id).orFail()
+    const unchanged = (await getOrganizationById(org.id))!
     expect(
       unchanged.members.some((m) => m.user.toString() === owner._id.toString() && m.role === 'owner')
     ).toBe(true)
@@ -465,11 +458,8 @@ describe('member management', () => {
     const org = await createOrgWithOwner(owner)
     const orgAdmin = await createUser('instructor')
     const member = await createUser('student')
-    org.members.push(
-      { user: orgAdmin._id, role: 'admin', joinedAt: new Date() },
-      { user: member._id, role: 'member', joinedAt: new Date() }
-    )
-    await org.save()
+    await addOrganizationMember(org.id, orgAdmin.id, 'admin')
+    await addOrganizationMember(org.id, member.id, 'member')
 
     await invokeMiddleware(
       organizations.updateMemberRole,
@@ -479,7 +469,7 @@ describe('member management', () => {
         body: { role: 'member' },
       })
     )
-    const afterOwnerDemotesAdmin = await Organization.findById(org._id).orFail()
+    const afterOwnerDemotesAdmin = (await getOrganizationById(org.id))!
     expect(
       afterOwnerDemotesAdmin.members.find((m) => m.user.toString() === orgAdmin._id.toString())!.role
     ).toBe('member')
@@ -492,7 +482,7 @@ describe('member management', () => {
         body: { role: 'admin' },
       })
     )
-    const afterPromotion = await Organization.findById(org._id).orFail()
+    const afterPromotion = (await getOrganizationById(org.id))!
     expect(afterPromotion.members.find((m) => m.user.toString() === member._id.toString())!.role).toBe(
       'admin'
     )
@@ -504,12 +494,10 @@ describe('assignLearning', () => {
     const owner = await createUser('instructor')
     const org = await createOrgWithOwner(owner)
     const member = await createUser('student')
-    org.members.push({ user: member._id, role: 'member', joinedAt: new Date() })
-    await org.save()
+    await addOrganizationMember(org.id, member.id, 'member')
 
-    const course = await Course.create({
+    const course = await makeCourse({
       name: 'Systems Thinking',
-      createdBy: new Types.ObjectId(),
       status: 'published',
       modules: [],
       enrollments: [],
@@ -525,9 +513,9 @@ describe('assignLearning', () => {
     )
     expect(res.status).toHaveBeenCalledWith(201)
 
-    const updatedCourse = await Course.findById(course._id)
-    expect(updatedCourse!.enrollments.some((e) => e.user.toString() === member._id.toString())).toBe(true)
-    const refreshedMember = await User.findById(member._id)
+    const updatedCourse = await getCourseById(course.id)
+    expect(updatedCourse!.enrollments.some((e) => e.user?.toString() === member._id.toString())).toBe(true)
+    const refreshedMember = await findUserById(member.id)
     expect(refreshedMember!.enrollments.map((id) => id.toString())).toContain(course._id.toString())
   })
 
@@ -535,12 +523,10 @@ describe('assignLearning', () => {
     const owner = await createUser('instructor')
     const org = await createOrgWithOwner(owner)
     const member = await createUser('student')
-    org.members.push({ user: member._id, role: 'member', joinedAt: new Date() })
-    await org.save()
+    await addOrganizationMember(org.id, member.id, 'member')
 
-    const course = await Course.create({
+    const course = await makeCourse({
       name: 'Draft Course',
-      createdBy: new Types.ObjectId(),
       status: 'draft',
       modules: [],
       enrollments: [],
@@ -561,15 +547,13 @@ describe('assignLearning', () => {
     const owner = await createUser('instructor')
     const org = await createOrgWithOwner(owner)
     const member = await createUser('student')
-    org.members.push({ user: member._id, role: 'member', joinedAt: new Date() })
-    await org.save()
+    await addOrganizationMember(org.id, member.id, 'member')
 
-    const course = await Course.create({
+    const course = await makeCourse({
       name: 'Systems Thinking',
-      createdBy: new Types.ObjectId(),
       status: 'published',
       modules: [],
-      enrollments: [{ user: member._id, enrolledAs: 'student', completedItems: [] }],
+      enrollments: [{ user: member.id, enrolledAs: 'student', completedItems: [] }],
     })
 
     const { next } = await invokeMiddleware(
@@ -589,12 +573,10 @@ describe('getMembersProgress and getOrganizationAuditLog', () => {
     const owner = await createUser('instructor')
     const org = await createOrgWithOwner(owner)
     const member = await createUser('student')
-    org.members.push({ user: member._id, role: 'member', joinedAt: new Date() })
-    await org.save()
+    await addOrganizationMember(org.id, member.id, 'member')
 
-    const course = await Course.create({
+    const course = await makeCourse({
       name: 'Systems Thinking',
-      createdBy: new Types.ObjectId(),
       status: 'published',
       modules: [
         {
@@ -603,7 +585,7 @@ describe('getMembersProgress and getOrganizationAuditLog', () => {
           moduleItems: [{ title: 'Lesson', type: 'markdown', order: 0, content: 'x', isPreview: false }],
         },
       ],
-      enrollments: [{ user: member._id, enrolledAs: 'student', completedItems: [] }],
+      enrollments: [{ user: member.id, enrolledAs: 'student', completedItems: [] }],
     })
 
     const { res } = await invokeMiddleware<Array<{ userId: string; courses: Array<{ courseId: string }> }>>(
@@ -623,11 +605,11 @@ describe('getMembersProgress and getOrganizationAuditLog', () => {
     const org = await createOrgWithOwner(owner)
     const otherOrg = await createOrgWithOwner(owner, 'Other Org')
 
-    await AuditLog.create({
-      actor: owner._id,
+    await createAuditLog({
+      actor: owner.id,
       action: 'user.deactivate',
       targetType: 'User',
-      targetId: new Types.ObjectId(),
+      targetId: randomUUID(),
     })
 
     const { res } = await invokeMiddleware<Array<{ action: string }>>(
@@ -645,15 +627,18 @@ describe('getMembersProgress and getOrganizationAuditLog', () => {
   it('renders a fallback actor instead of crashing when the actor account was since deleted', async () => {
     const owner = await createUser('instructor')
     const org = await createOrgWithOwner(owner)
-    const deletedActorId = new Types.ObjectId()
+    // audit_logs.actor_id is a foreign key (on delete set null), so a since-deleted actor
+    // is seeded by creating the user, logging as them, then deleting the account.
+    const deletedActor = await createUser('instructor')
 
-    await AuditLog.create({
-      actor: deletedActorId,
+    await createAuditLog({
+      actor: deletedActor.id,
       action: 'organization.invite',
       targetType: 'Invitation',
-      targetId: new Types.ObjectId(),
-      organization: org._id,
+      targetId: randomUUID(),
+      organization: org.id,
     })
+    await deleteUser(deletedActor.id)
 
     const { res } = await invokeMiddleware<Array<{ actor: { id: string | null; name: string } }>>(
       organizations.getOrganizationAuditLog,

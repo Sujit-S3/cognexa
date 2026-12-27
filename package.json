@@ -22,8 +22,8 @@
     "db:migrate": "pnpm --filter cognexa-server db:migrate",
     "db:migrate:status": "pnpm --filter cognexa-server db:migrate:status",
     "db:migrate:validate": "pnpm --filter cognexa-server db:migrate:validate",
-    "db:backup": "node scripts/backup-mongodb.mjs",
-    "db:backup:verify": "node scripts/verify-mongodb-backup.mjs",
+    "db:backup": "node scripts/backup-postgres.mjs",
+    "db:backup:verify": "node scripts/verify-postgres-backup.mjs",
     "security:audit": "pnpm audit --audit-level high",
     "prepare": "husky"
   },

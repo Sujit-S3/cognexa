@@ -1,77 +1,84 @@
 import { Request, Response } from 'express'
-import { Types } from 'mongoose'
-import { Course, CourseDocument } from '../../models/course.model'
-import { AssessmentSubmission } from '../../models/assessmentSubmission.model'
 import { asyncHandler } from '../../middleware/asyncHandler'
 import { AppError } from '../../utils/AppError'
 import { assertCourseRole } from '../../utils/courseAccess'
-import { isDuplicateKeyError } from '../../utils/mongoErrors'
+import { isDuplicateKeyError } from '../../db/client'
+import { idOf, type AssessmentSubmissionRecord, type CourseRecord } from '../../domain/types'
+import { getCourseById } from '../../repositories/courses'
+import {
+  countFinishedAttempts,
+  createSubmission,
+  findInProgressAttempt,
+  findLatestAttempt,
+  getSubmissionById,
+  updateSubmission as updateSubmissionRecord,
+  type UpdateSubmissionInput,
+} from '../../repositories/submissions'
 import { evaluateCourseCompletion } from '../../services/achievement.service'
 import { gradeQuizAttempt, maybeShuffleOptions, selectAttemptQuestions } from './assessments.grading'
 
 // Only ever called once an attempt is graded and over — the answer key is safe to reveal at
 // that point, unlike at attempt-start where presentedQuestions deliberately excludes it.
-function buildAnswerKey(course: CourseDocument, courseAssessmentId: Types.ObjectId) {
-  const assessment = course.assessments.id(courseAssessmentId)
+function buildAnswerKey(course: CourseRecord, courseAssessmentId: string) {
+  const assessment = course.assessments.find((entry) => entry.id === courseAssessmentId)
   if (!assessment) return []
   return assessment.questions.map((question) => ({
-    questionId: question._id,
+    questionId: question.id,
     correctAnswers: question.correctAnswers,
     explanation: question.explanation,
   }))
 }
 
-async function requireOwnedSubmission(req: Request) {
-  const submission = await AssessmentSubmission.findById(req.params.submissionId).orFail(
-    () => new AppError(404, 'Submission not found')
-  )
-  if (submission.student.toString() !== req.user!._id.toString()) {
+async function requireOwnedSubmission(req: Request): Promise<AssessmentSubmissionRecord> {
+  const submission = req.params.submissionId ? await getSubmissionById(req.params.submissionId) : null
+  if (!submission) throw new AppError(404, 'Submission not found')
+  if (idOf(submission.student) !== req.user!.id) {
     throw new AppError(403, "You cannot access another learner's submission")
   }
   return submission
 }
 
-function applyDraftFields(submission: InstanceType<typeof AssessmentSubmission>, body: Request['body']) {
-  if (submission.kind === 'quiz' && body.answers) {
-    submission.answers = body.answers
-  }
+function draftFields(submission: AssessmentSubmissionRecord, body: Request['body']): UpdateSubmissionInput {
+  const fields: UpdateSubmissionInput = {}
+  if (submission.kind === 'quiz' && body.answers) fields.answers = body.answers
   if (submission.kind === 'assignment') {
-    if (body.text !== undefined) submission.text = body.text
-    if (body.attachments !== undefined) submission.attachments = body.attachments
+    if (body.text !== undefined) fields.text = body.text
+    if (body.attachments !== undefined) fields.attachments = body.attachments
   }
+  return fields
+}
+
+async function requireCourse(courseId: string | undefined): Promise<CourseRecord> {
+  const course = courseId ? await getCourseById(courseId) : null
+  if (!course) throw new AppError(404, 'Course not found')
+  return course
 }
 
 export const getAssessmentForLearner = asyncHandler(async (req: Request, res: Response) => {
-  const course = await Course.findById(req.params.courseId).orFail(
-    () => new AppError(404, 'Course not found')
-  )
-  assertCourseRole(course, req.user!._id, req.user!.role, ['student', 'instructor', 'admin'])
+  const course = await requireCourse(req.params.courseId)
+  assertCourseRole(course, req.user!.id, req.user!.role, ['student', 'instructor', 'admin'])
 
   const { assessmentId } = req.params
   if (!assessmentId) throw new AppError(400, 'Missing assessment id')
-  const assessment = course.assessments.id(assessmentId)
+  const assessment = course.assessments.find((entry) => entry.id === assessmentId)
   if (!assessment || assessment.visibility !== 'published') {
     throw new AppError(404, 'Assessment not found')
   }
 
+  const attemptQuery = {
+    course: course.id,
+    courseAssessmentId: assessment.id,
+    student: req.user!.id,
+  }
   const [latestSubmission, attemptsUsed] = await Promise.all([
-    AssessmentSubmission.findOne({
-      course: course._id,
-      courseAssessmentId: assessment._id,
-      student: req.user!._id,
-    }).sort({ createdAt: -1 }),
-    AssessmentSubmission.countDocuments({
-      course: course._id,
-      courseAssessmentId: assessment._id,
-      student: req.user!._id,
-      status: { $ne: 'in_progress' },
-    }),
+    findLatestAttempt(attemptQuery),
+    countFinishedAttempts(attemptQuery),
   ])
 
-  const { questions, ...assessmentJson } = assessment.toJSON()
+  const { questions, ...assessmentJson } = assessment
 
   res.json({
-    assessment: { ...assessmentJson, questionCount: questions?.length ?? 0 },
+    assessment: { ...assessmentJson, questionCount: questions.length },
     submission: latestSubmission,
     attemptsUsed,
     attemptsAllowed: assessment.submissionLimit,
@@ -79,34 +86,29 @@ export const getAssessmentForLearner = asyncHandler(async (req: Request, res: Re
 })
 
 export const startAttempt = asyncHandler(async (req: Request, res: Response) => {
-  const course = await Course.findById(req.params.courseId).orFail(
-    () => new AppError(404, 'Course not found')
-  )
-  assertCourseRole(course, req.user!._id, req.user!.role, ['student', 'instructor', 'admin'])
+  const course = await requireCourse(req.params.courseId)
+  assertCourseRole(course, req.user!.id, req.user!.role, ['student', 'instructor', 'admin'])
 
   const { assessmentId } = req.params
   if (!assessmentId) throw new AppError(400, 'Missing assessment id')
-  const assessment = course.assessments.id(assessmentId)
+  const assessment = course.assessments.find((entry) => entry.id === assessmentId)
   if (!assessment || assessment.visibility !== 'published') {
     throw new AppError(404, 'Assessment not found')
   }
 
   const attemptQuery = {
-    course: course._id,
-    courseAssessmentId: assessment._id,
-    student: req.user!._id,
+    course: course.id,
+    courseAssessmentId: assessment.id,
+    student: req.user!.id,
   }
 
-  const existingAttempt = await AssessmentSubmission.findOne({ ...attemptQuery, status: 'in_progress' })
+  const existingAttempt = await findInProgressAttempt(attemptQuery)
   if (existingAttempt) {
     res.json(existingAttempt)
     return
   }
 
-  const attemptsUsed = await AssessmentSubmission.countDocuments({
-    ...attemptQuery,
-    status: { $ne: 'in_progress' },
-  })
+  const attemptsUsed = await countFinishedAttempts(attemptQuery)
   if (attemptsUsed >= assessment.submissionLimit) {
     throw new AppError(409, 'You have used all allowed attempts for this assessment')
   }
@@ -125,10 +127,10 @@ export const startAttempt = asyncHandler(async (req: Request, res: Response) => 
       ? {
           ...base,
           presentedQuestions: selectAttemptQuestions(assessment.questions, {
-            questionPoolSize: assessment.questionPoolSize,
+            questionPoolSize: assessment.questionPoolSize ?? undefined,
             randomizeQuestions: assessment.randomizeQuestions,
           }).map((question) => ({
-            questionId: question._id,
+            questionId: question.id,
             prompt: question.prompt,
             type: question.type,
             options: maybeShuffleOptions(question.options, assessment.randomizeAnswers),
@@ -142,13 +144,13 @@ export const startAttempt = asyncHandler(async (req: Request, res: Response) => 
       : { ...base, text: '', attachments: [] }
 
   try {
-    const created = await AssessmentSubmission.create(payload)
+    const created = await createSubmission(payload)
     res.status(201).json(created)
   } catch (error) {
     // A concurrent request may have created the in-progress attempt first — the partial unique
     // index guarantees at most one exists, so surface that one instead of a raw 500.
     if (isDuplicateKeyError(error)) {
-      const winner = await AssessmentSubmission.findOne({ ...attemptQuery, status: 'in_progress' })
+      const winner = await findInProgressAttempt(attemptQuery)
       if (winner) {
         res.json(winner)
         return
@@ -164,9 +166,8 @@ export const updateSubmission = asyncHandler(async (req: Request, res: Response)
     throw new AppError(409, 'This submission has already been submitted and can no longer be edited')
   }
 
-  applyDraftFields(submission, req.body)
-  await submission.save()
-  res.json(submission)
+  const updated = await updateSubmissionRecord(submission.id, draftFields(submission, req.body))
+  res.json(updated)
 })
 
 export const submitSubmission = asyncHandler(async (req: Request, res: Response) => {
@@ -176,64 +177,62 @@ export const submitSubmission = asyncHandler(async (req: Request, res: Response)
     return
   }
 
-  applyDraftFields(submission, req.body)
+  const fields = draftFields(submission, req.body)
+  const answers = fields.answers ?? submission.answers
 
-  const course = await Course.findById(submission.course).orFail(() => new AppError(404, 'Course not found'))
-  const assessment = course.assessments.id(submission.courseAssessmentId)
+  const course = submission.course ? await getCourseById(submission.course) : null
+  if (!course) throw new AppError(404, 'Course not found')
+  const assessment = course.assessments.find((entry) => entry.id === submission.courseAssessmentId)
   if (!assessment) throw new AppError(409, 'This assessment is no longer available')
 
-  submission.submittedAt = new Date()
+  const update: UpdateSubmissionInput = { ...fields, submittedAt: new Date() }
 
   if (submission.kind === 'quiz') {
     const graded = gradeQuizAttempt(
       assessment.questions,
-      submission.answers.map((answer) => ({
-        questionId: answer.questionId.toString(),
+      answers.map((answer) => ({
+        questionId: answer.questionId,
         response: answer.response,
       })),
       assessment.passingScore
     )
-    submission.score = graded.score
-    submission.maxScore = graded.maxScore
-    submission.passed = graded.passed
-    submission.questionResults = graded.results.map((result) => ({
-      questionId: result.questionId,
-      correct: result.correct,
-      pointsAwarded: result.pointsAwarded,
-      pointsPossible: result.pointsPossible,
-    })) as unknown as typeof submission.questionResults
-    submission.status = 'graded'
-    submission.gradedAt = new Date()
+    update.score = graded.score
+    update.maxScore = graded.maxScore
+    update.passed = graded.passed
+    update.questionResults = graded.results
+    update.status = 'graded'
+    update.gradedAt = new Date()
   } else {
-    submission.status = 'submitted'
+    update.status = 'submitted'
   }
 
-  await submission.save()
-  if (submission.status === 'graded') await evaluateCourseCompletion(course, submission.student)
+  const updated = await updateSubmissionRecord(submission.id, update)
+  if (!updated) throw new AppError(404, 'Submission not found')
+  if (updated.status === 'graded') await evaluateCourseCompletion(course, req.user!.id)
 
   res.json({
-    ...submission.toJSON(),
-    ...(submission.status === 'graded' && submission.kind === 'quiz'
-      ? { answerKey: buildAnswerKey(course, submission.courseAssessmentId) }
+    ...updated,
+    ...(updated.status === 'graded' && updated.kind === 'quiz'
+      ? { answerKey: buildAnswerKey(course, updated.courseAssessmentId) }
       : {}),
   })
 })
 
 export const getSubmission = asyncHandler(async (req: Request, res: Response) => {
-  const submission = await AssessmentSubmission.findById(req.params.submissionId).orFail(
-    () => new AppError(404, 'Submission not found')
-  )
-  const isOwner = submission.student.toString() === req.user!._id.toString()
+  const submission = req.params.submissionId ? await getSubmissionById(req.params.submissionId) : null
+  if (!submission) throw new AppError(404, 'Submission not found')
+  const isOwner = idOf(submission.student) === req.user!.id
   const revealsAnswerKey = submission.kind === 'quiz' && submission.status === 'graded'
 
-  let course: CourseDocument | undefined
+  let course: CourseRecord | undefined
   if (!isOwner || revealsAnswerKey) {
-    course = await Course.findById(submission.course).orFail(() => new AppError(404, 'Course not found'))
-    if (!isOwner) assertCourseRole(course, req.user!._id, req.user!.role, ['instructor', 'admin'])
+    course = submission.course ? ((await getCourseById(submission.course)) ?? undefined) : undefined
+    if (!course) throw new AppError(404, 'Course not found')
+    if (!isOwner) assertCourseRole(course, req.user!.id, req.user!.role, ['instructor', 'admin'])
   }
 
   res.json({
-    ...submission.toJSON(),
+    ...submission,
     ...(course && revealsAnswerKey
       ? { answerKey: buildAnswerKey(course, submission.courseAssessmentId) }
       : {}),

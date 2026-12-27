@@ -1,7 +1,7 @@
 import './config/instrumentation'
 import { createApp } from './app'
 import { env } from './config/env'
-import { connectDatabase, disconnectDatabase } from './config/database'
+import { connectDatabase, disconnectDatabase } from './db/client'
 import { logger } from './config/logger'
 import { connectRedis, disconnectRedis } from './config/redis'
 import { shutdownTelemetry } from './config/instrumentation'

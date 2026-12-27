@@ -2,9 +2,9 @@ import { describe, it, expect, beforeAll, afterAll } from 'vitest'
 import type { Application } from 'express'
 import type { Server } from 'http'
 
-// Boot the app in isolation (no DB required) and exercise the routes that don't touch Mongo:
+// Boot the app in isolation (no DB required) and exercise the routes that don't touch PostgreSQL:
 // health, 404 handling, and request validation. This locks the security/error/validation wiring.
-process.env.MONGODB_ATLAS_URI ??= 'mongodb://localhost:27017/cognexa-test'
+process.env.DATABASE_URL ??= 'postgres://postgres:postgres@127.0.0.1:54329/cognexa_test'
 process.env.SECRET_KEY ??= 'test-secret-key-that-is-at-least-32-characters-long'
 process.env.METRICS_AUTH_TOKEN ??= 'test-metrics-token-that-is-at-least-32-characters'
 process.env.NODE_ENV = 'test'
@@ -112,7 +112,7 @@ describe('app wiring', () => {
     expect(body.error).toBe('Validation failed')
   })
 
-  it('rejects malformed public course identifiers before querying MongoDB', async () => {
+  it('rejects malformed public course identifiers before querying PostgreSQL', async () => {
     const res = await fetch(`${baseUrl}/api/v1/courses/not-an-object-id`)
     expect(res.status).toBe(422)
     expect(await res.json()).toMatchObject({ error: 'Validation failed' })

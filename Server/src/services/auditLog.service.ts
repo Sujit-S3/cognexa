@@ -1,15 +1,8 @@
-import { Types } from 'mongoose'
-import { AuditLog, AuditLogDocument } from '../models/auditLog.model'
+import type { AuditLogRecord } from '../domain/types'
+import { createAuditLog, type RecordAuditEventInput } from '../repositories/misc'
 
-export interface RecordAuditEventInput {
-  actor: Types.ObjectId | string
-  action: string
-  targetType: string
-  targetId: Types.ObjectId | string
-  metadata?: Record<string, unknown>
-  organization?: Types.ObjectId | string
-}
+export type { RecordAuditEventInput }
 
-export async function recordAuditEvent(input: RecordAuditEventInput): Promise<AuditLogDocument> {
-  return AuditLog.create(input)
+export async function recordAuditEvent(input: RecordAuditEventInput): Promise<AuditLogRecord> {
+  return createAuditLog(input)
 }

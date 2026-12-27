@@ -1,7 +1,8 @@
-import { Types } from 'mongoose'
-import { CourseDocument } from '../models/course.model'
-import { Achievement } from '../models/achievement.model'
-import { AssessmentSubmission } from '../models/assessmentSubmission.model'
+import { isDuplicateKeyError } from '../db/client'
+import { computeCourseProgress } from '../domain/courseLogic'
+import type { CourseRecord } from '../domain/types'
+import { createAchievement, findAchievement } from '../repositories/misc'
+import { listGradedSubmissions } from '../repositories/submissions'
 import { generateCertificateCode } from './certificate.service'
 import { createNotification } from './notification.service'
 import { logger } from '../config/logger'
@@ -20,14 +21,11 @@ function gradeLetterFor(percent: number): string {
 // (module-item completion) and the quiz/assignment grading paths in assessments.controller.ts and
 // instructor.controller.ts — so it naturally fires exactly when the last requirement is met,
 // regardless of which kind of requirement that happened to be.
-export async function evaluateCourseCompletion(
-  course: CourseDocument,
-  userId: Types.ObjectId | string
-): Promise<void> {
-  const existing = await Achievement.findOne({ course: course._id, user: userId })
+export async function evaluateCourseCompletion(course: CourseRecord, userId: string): Promise<void> {
+  const existing = await findAchievement(course.id, userId)
   if (existing) return
 
-  const progress = course.computeProgress(userId)
+  const progress = computeCourseProgress(course, userId)
   if (!progress) return
   // A course with zero module items has nothing to complete — that requirement is trivially
   // satisfied, not blocking. Only bail here when there ARE items and some remain incomplete.
@@ -37,21 +35,15 @@ export async function evaluateCourseCompletion(
     (assessment) => assessment.visibility === 'published'
   )
 
-  const submissions = await AssessmentSubmission.find({
-    course: course._id,
-    student: userId,
-    status: 'graded',
-  })
+  const submissions = await listGradedSubmissions(course.id, userId)
 
   if (publishedAssessments.length > 0) {
     const passedByAssessment = new Map<string, boolean>()
     for (const submission of submissions) {
-      const key = submission.courseAssessmentId.toString()
+      const key = submission.courseAssessmentId
       passedByAssessment.set(key, Boolean(passedByAssessment.get(key)) || Boolean(submission.passed))
     }
-    const allPassed = publishedAssessments.every((assessment) =>
-      passedByAssessment.get(String(assessment._id))
-    )
+    const allPassed = publishedAssessments.every((assessment) => passedByAssessment.get(assessment.id))
     if (!allPassed) return
   }
 
@@ -62,7 +54,7 @@ export async function evaluateCourseCompletion(
   const bestPercentByAssessment = new Map<string, number>()
   for (const submission of submissions) {
     if ((submission.maxScore ?? 0) <= 0) continue
-    const key = submission.courseAssessmentId.toString()
+    const key = submission.courseAssessmentId
     const percent = ((submission.score ?? 0) / (submission.maxScore ?? 1)) * 100
     const existingBest = bestPercentByAssessment.get(key)
     if (existingBest === undefined || percent > existingBest) {
@@ -74,18 +66,23 @@ export async function evaluateCourseCompletion(
     ? Math.round(percentages.reduce((sum, value) => sum + value, 0) / percentages.length)
     : 100
 
-  // Not unique-indexed at the DB level (see achievement.model.ts) — a true race between two
-  // completion signals firing within milliseconds of each other could in principle create two
-  // Achievement records for the same learner/course. Accepted as a low-probability edge case
-  // rather than adding an index migration/upgrade path for it.
-  const achievement = await Achievement.create({
-    user: userId,
-    course: course._id,
-    score: `${averagePercent}%`,
-    gradeLetter: gradeLetterFor(averagePercent),
-    finishedAt: new Date(),
-    certificate: generateCertificateCode(),
-  })
+  // The partial unique index on (course_id, user_id) makes double-issue
+  // impossible even if two completion signals race; a duplicate insert is
+  // treated as "already issued" below.
+  let achievement
+  try {
+    achievement = await createAchievement({
+      user: userId,
+      course: course.id,
+      score: `${averagePercent}%`,
+      gradeLetter: gradeLetterFor(averagePercent),
+      finishedAt: new Date(),
+      certificate: generateCertificateCode(),
+    })
+  } catch (error) {
+    if (isDuplicateKeyError(error)) return
+    throw error
+  }
 
   await createNotification({
     user: userId,

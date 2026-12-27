@@ -1,14 +1,15 @@
 import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest'
-import { Types } from 'mongoose'
-
-// courses.controller.ts pulls in user.model.ts, which imports config/env.ts directly — env vars
-// must exist before that first import, so set them and defer the imports under test (Pattern B).
-process.env.MONGODB_ATLAS_URI ??= 'mongodb://localhost:27017/cognexa-test'
+// The controller imports config/env.ts transitively — env vars must exist before that first
+// import, so set them and defer the imports under test (Pattern B).
+process.env.DATABASE_URL ??= 'postgres://postgres:postgres@127.0.0.1:54329/cognexa_test'
 process.env.SECRET_KEY ??= 'test-secret-key-that-is-at-least-32-characters-long'
 process.env.NODE_ENV = 'test'
 
-let Course: typeof import('../models/course.model').Course
-let User: typeof import('../models/user.model').User
+let getCourseById: typeof import('../repositories/courses').getCourseById
+let listCoursesEnrolledBy: typeof import('../repositories/courses').listCoursesEnrolledBy
+let findUserById: typeof import('../repositories/users').findUserById
+let makeUser: typeof import('./fixtures').makeUser
+let makeCourse: typeof import('./fixtures').makeCourse
 let courses: typeof import('../modules/courses/courses.controller')
 let invokeMiddleware: typeof import('./testHttp').invokeMiddleware
 let mockReq: typeof import('./testHttp').mockReq
@@ -17,8 +18,9 @@ let disconnectTestDb: typeof import('./testDb').disconnectTestDb
 let clearTestDb: typeof import('./testDb').clearTestDb
 
 beforeAll(async () => {
-  ;({ Course } = await import('../models/course.model'))
-  ;({ User } = await import('../models/user.model'))
+  ;({ getCourseById, listCoursesEnrolledBy } = await import('../repositories/courses'))
+  ;({ findUserById } = await import('../repositories/users'))
+  ;({ makeUser, makeCourse } = await import('./fixtures'))
   courses = await import('../modules/courses/courses.controller')
   ;({ invokeMiddleware, mockReq } = await import('./testHttp'))
   ;({ connectTestDb, disconnectTestDb, clearTestDb } = await import('./testDb'))
@@ -34,27 +36,11 @@ afterAll(async () => {
 })
 
 async function createUser(role: 'student' | 'instructor' | 'admin' = 'student') {
-  const suffix = new Types.ObjectId().toString()
-  return User.create({
-    username: `user-${suffix}`,
-    name: 'Test User',
-    email: `user-${suffix}@example.com`,
-    password: 'correct horse battery staple',
-    mobile: '555-010-1234',
-    role,
-    enrollments: [],
-  })
+  return makeUser({ role })
 }
 
 async function createCourse(overrides: Record<string, unknown> = {}) {
-  return Course.create({
-    name: 'Systems Thinking',
-    createdBy: new Types.ObjectId(),
-    status: 'published',
-    modules: [],
-    enrollments: [],
-    ...overrides,
-  })
+  return makeCourse(overrides as Parameters<typeof makeCourse>[0])
 }
 
 describe('getAllCourses', () => {
@@ -249,13 +235,15 @@ describe('createCourse', () => {
     )
     expect(res.status).toHaveBeenCalledWith(201)
 
-    const stored = await Course.findOne({ name: 'New Course' })
+    const stored = (await listCoursesEnrolledBy([instructor.id])).find(
+      (course) => course.name === 'New Course'
+    )
     expect(stored).not.toBeNull()
     expect(stored!.status).toBe('draft')
     expect(stored!.enrollments).toHaveLength(1)
     expect(stored!.enrollments[0]!.enrolledAs).toBe('instructor')
 
-    const refreshedUser = await User.findById(instructor._id)
+    const refreshedUser = await findUserById(instructor._id)
     expect(refreshedUser!.enrollments.map((id) => id.toString())).toContain(stored!._id.toString())
   })
 
@@ -297,13 +285,12 @@ describe('updateCourse / deleteCourse / endCourse', () => {
       })
     )
     expect(res.json).toHaveBeenCalled()
-    expect((await Course.findById(course._id))!.name).toBe('Renamed course')
+    expect((await getCourseById(course._id))!.name).toBe('Renamed course')
   })
 
   it('deleteCourse removes the course and un-enrolls every member', async () => {
     const instructor = await createUser('instructor')
     const student = await createUser('student')
-    student.enrollments.push(new Types.ObjectId())
     const course = await createCourse({
       createdBy: instructor._id,
       enrollments: [
@@ -311,8 +298,6 @@ describe('updateCourse / deleteCourse / endCourse', () => {
         { user: student._id, enrolledAs: 'student', completedItems: [] },
       ],
     })
-    student.enrollments = [course._id]
-    await student.save()
 
     const { res } = await invokeMiddleware(
       courses.deleteCourse,
@@ -322,9 +307,9 @@ describe('updateCourse / deleteCourse / endCourse', () => {
       })
     )
     expect(res.status).toHaveBeenCalledWith(204)
-    expect(await Course.findById(course._id)).toBeNull()
+    expect(await getCourseById(course._id)).toBeNull()
 
-    const refreshedStudent = await User.findById(student._id)
+    const refreshedStudent = await findUserById(student._id)
     expect(refreshedStudent!.enrollments).toHaveLength(0)
   })
 
@@ -344,7 +329,7 @@ describe('updateCourse / deleteCourse / endCourse', () => {
       })
     )
     expect(res.status).toHaveBeenCalledWith(204)
-    expect((await Course.findById(course._id))!.status).toBe('archived')
+    expect((await getCourseById(course._id))!.status).toBe('archived')
   })
 })
 
@@ -362,9 +347,9 @@ describe('enroll / unEnroll / getEnrollments / updateEnrollment', () => {
       })
     )
 
-    const updated = await Course.findById(course._id)
-    expect(updated!.enrollments.some((e) => e.user.toString() === student._id.toString())).toBe(true)
-    const refreshedStudent = await User.findById(student._id)
+    const updated = await getCourseById(course._id)
+    expect(updated!.enrollments.some((e) => String(e.user) === student._id.toString())).toBe(true)
+    const refreshedStudent = await findUserById(student._id)
     expect(refreshedStudent!.enrollments.map((id) => id.toString())).toContain(course._id.toString())
   })
 
@@ -392,10 +377,8 @@ describe('enroll / unEnroll / getEnrollments / updateEnrollment', () => {
     expect(failures).toHaveLength(1)
     expect(failures[0]).toMatchObject({ statusCode: 409 })
 
-    const updated = await Course.findById(course._id)
-    const matchingEnrollments = updated!.enrollments.filter(
-      (e) => e.user.toString() === student._id.toString()
-    )
+    const updated = await getCourseById(course._id)
+    const matchingEnrollments = updated!.enrollments.filter((e) => String(e.user) === student._id.toString())
     expect(matchingEnrollments).toHaveLength(1)
   })
 
@@ -457,14 +440,12 @@ describe('enroll / unEnroll / getEnrollments / updateEnrollment', () => {
       })
     )
 
-    const updated = await Course.findById(course._id)
-    const enrollment = updated!.enrollments.find(
-      (e) => e.user.toString() === anotherInstructor._id.toString()
-    )
+    const updated = await getCourseById(course._id)
+    const enrollment = updated!.enrollments.find((e) => String(e.user) === anotherInstructor._id.toString())
     // Being a global instructor does not by itself grant course-level instructor privilege —
     // only the course's own creator (or a global admin) gets more than 'student' on enrollment.
     expect(enrollment?.enrolledAs).toBe('student')
-    const adminEnrollment = updated!.enrollments.find((e) => e.user.toString() === admin._id.toString())
+    const adminEnrollment = updated!.enrollments.find((e) => String(e.user) === admin._id.toString())
     expect(adminEnrollment?.enrolledAs).toBe('admin')
   })
 
@@ -474,8 +455,6 @@ describe('enroll / unEnroll / getEnrollments / updateEnrollment', () => {
       status: 'published',
       enrollments: [{ user: student._id, enrolledAs: 'student', completedItems: [] }],
     })
-    student.enrollments = [course._id]
-    await student.save()
 
     await invokeMiddleware(
       courses.unEnroll,
@@ -486,9 +465,9 @@ describe('enroll / unEnroll / getEnrollments / updateEnrollment', () => {
       })
     )
 
-    const updated = await Course.findById(course._id)
+    const updated = await getCourseById(course._id)
     expect(updated!.enrollments).toHaveLength(0)
-    const refreshedStudent = await User.findById(student._id)
+    const refreshedStudent = await findUserById(student._id)
     expect(refreshedStudent!.enrollments).toHaveLength(0)
   })
 
@@ -548,7 +527,7 @@ describe('enroll / unEnroll / getEnrollments / updateEnrollment', () => {
         { user: student._id, enrolledAs: 'student', completedItems: [] },
       ],
     })
-    const enrollmentId = course.enrollments.find((e) => e.user.toString() === student._id.toString())!._id
+    const enrollmentId = course.enrollments.find((e) => String(e.user) === student._id.toString())!._id
 
     await invokeMiddleware(
       courses.updateEnrollment,
@@ -559,8 +538,8 @@ describe('enroll / unEnroll / getEnrollments / updateEnrollment', () => {
       })
     )
 
-    const updated = await Course.findById(course._id)
-    const enrollment = updated!.enrollments.id(enrollmentId)
+    const updated = await getCourseById(course._id)
+    const enrollment = updated!.enrollments.find((e) => e.id === enrollmentId)
     expect(enrollment!.enrolledAs).toBe('instructor')
   })
 })

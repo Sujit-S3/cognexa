@@ -1,6 +1,8 @@
 import { z } from 'zod'
 
-const objectIdSchema = z.string().regex(/^[a-f\d]{24}$/i)
+const objectIdSchema = z
+  .string()
+  .regex(/^(?:[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}|[a-f\d]{24})$/i)
 const identifierFields = {
   _id: objectIdSchema.optional(),
   id: objectIdSchema.optional(),

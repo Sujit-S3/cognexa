@@ -14,7 +14,7 @@ import type { CourseLessonView, CourseModuleView, CourseWorkspace, LessonType } 
 import { Badge, Button, GlassCard } from '../../design'
 import { UploadField } from './UploadField'
 import { RichTextEditor } from './RichTextEditor'
-import { createLesson, createObjectId, moveItem, moveLesson, normalizeCurriculum } from './builder.utils'
+import { createLesson, createTempId, moveItem, moveLesson, normalizeCurriculum } from './builder.utils'
 import styles from './InstructorWorkspace.module.css'
 
 const lessonTypes: Array<{ value: LessonType; label: string }> = [
@@ -70,7 +70,7 @@ export function CurriculumBuilder({ course, courseId, onChange }: CurriculumBuil
 
   const addModule = () => {
     const module: CourseModuleView = {
-      _id: createObjectId(),
+      _id: createTempId(),
       title: `Module ${course.modules.length + 1}`,
       description: '',
       order: course.modules.length,
@@ -101,7 +101,7 @@ export function CurriculumBuilder({ course, courseId, onChange }: CurriculumBuil
     const source = course.modules[moduleIndex].moduleItems[lessonIndex]
     const copy: CourseLessonView = {
       ...source,
-      _id: createObjectId(),
+      _id: createTempId(),
       id: undefined,
       title: `${source.title} (copy)`,
       order: lessonIndex + 1,

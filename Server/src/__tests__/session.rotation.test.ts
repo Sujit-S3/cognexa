@@ -1,26 +1,26 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
-process.env.MONGODB_ATLAS_URI ??= 'mongodb://localhost:27017/cognexa-test'
+process.env.DATABASE_URL ??= 'postgres://postgres:postgres@127.0.0.1:54329/cognexa_test'
 process.env.SECRET_KEY ??= 'test-secret-key-that-is-at-least-32-characters-long'
 process.env.NODE_ENV = 'test'
 
 const mocks = vi.hoisted(() => ({
-  findOne: vi.fn(),
-  findOneAndUpdate: vi.fn(),
-  findById: vi.fn(),
+  findSessionByTokenHash: vi.fn(),
+  rotateSessionRecord: vi.fn(),
+  findUserById: vi.fn(),
 }))
 
-vi.mock('../models/session.model', () => ({
-  Session: {
-    findOne: mocks.findOne,
-    findOneAndUpdate: mocks.findOneAndUpdate,
-  },
+vi.mock('../repositories/sessions', () => ({
+  createSession: vi.fn(),
+  deleteSessionById: vi.fn(),
+  deleteSessionByTokenHash: vi.fn(),
+  findSessionByTokenHash: mocks.findSessionByTokenHash,
+  rotateSessionRecord: mocks.rotateSessionRecord,
 }))
 
-vi.mock('../models/user.model', () => ({
-  User: {
-    findById: mocks.findById,
-  },
+vi.mock('../repositories/users', () => ({
+  findUserById: mocks.findUserById,
+  generateAuthToken: vi.fn().mockReturnValue('access-token'),
 }))
 
 describe('refresh session rotation', () => {
@@ -29,15 +29,19 @@ describe('refresh session rotation', () => {
   })
 
   it('rejects a token consumed by a concurrent rotation', async () => {
-    mocks.findOne.mockReturnValue({
-      select: vi.fn().mockResolvedValue({ _id: 'session-1', user: 'user-1' }),
+    mocks.findSessionByTokenHash.mockResolvedValue({
+      id: 'session-1',
+      _id: 'session-1',
+      user: 'user-1',
     })
-    mocks.findById.mockResolvedValue({
+    mocks.findUserById.mockResolvedValue({
+      id: 'user-1',
       _id: 'user-1',
       isActive: true,
-      generateAuthToken: vi.fn().mockResolvedValue('access-token'),
     })
-    mocks.findOneAndUpdate.mockResolvedValue(null)
+    // The compare-and-swap update matched no row: a concurrent rotation
+    // already consumed this refresh token.
+    mocks.rotateSessionRecord.mockResolvedValue(null)
 
     const { rotateSession } = await import('../services/session.service')
     const req = {
@@ -52,7 +56,8 @@ describe('refresh session rotation', () => {
       statusCode: 401,
       message: 'Session expired',
     })
-    expect(mocks.findOneAndUpdate).toHaveBeenCalledOnce()
+    expect(mocks.rotateSessionRecord).toHaveBeenCalledOnce()
+    expect(mocks.rotateSessionRecord.mock.calls[0]![0]).toBe('session-1')
     expect(res.append).toHaveBeenCalledWith('Set-Cookie', expect.stringContaining('cognexa_refresh=;'))
   })
 })

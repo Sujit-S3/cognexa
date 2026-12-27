@@ -43,7 +43,17 @@ if (!['development', 'test', 'preview', 'staging', 'production'].includes(enviro
   errors.push('APP_ENV must be development, test, preview, staging, or production')
 }
 
-requireUrl('MONGODB_ATLAS_URI', ['mongodb:', 'mongodb+srv:'])
+requireUrl('DATABASE_URL', ['postgres:', 'postgresql:'])
+if (values.DATABASE_DIRECT_URL) {
+  requireUrl('DATABASE_DIRECT_URL', ['postgres:', 'postgresql:'])
+}
+if (environment === 'staging' || environment === 'production') {
+  for (const name of ['DATABASE_URL', 'DATABASE_DIRECT_URL']) {
+    if (values[name] && !/[?&]sslmode=(require|verify-ca|verify-full)/.test(values[name])) {
+      errors.push(`${name} must include sslmode=require in staging/production`)
+    }
+  }
+}
 requireValue('SECRET_KEY')
 requireUrl('CLIENT_URL', ['http:', 'https:'])
 requireValue('CORS_ALLOWED_ORIGINS')

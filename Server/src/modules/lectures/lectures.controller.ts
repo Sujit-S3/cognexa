@@ -1,23 +1,33 @@
 import { Request, Response } from 'express'
-import { Course, YOUTUBE_ID_REGEX } from '../../models/course.model'
-import { LectureComments } from '../../models/lectureComments.model'
 import { asyncHandler } from '../../middleware/asyncHandler'
 import { AppError } from '../../utils/AppError'
 import { assertCourseRole, canModerateCourse, getEnrollment } from '../../utils/courseAccess'
-import { isDuplicateKeyError } from '../../utils/mongoErrors'
+import {
+  computeCourseProgress,
+  getCourseVideos,
+  getModuleItem as findModuleItem,
+  YOUTUBE_ID_REGEX,
+} from '../../domain/courseLogic'
+import type { CourseRecord } from '../../domain/types'
+import { getCourseById, markItemComplete, touchLastAccessed } from '../../repositories/courses'
+import {
+  addComment,
+  deleteComment as deleteCommentRecord,
+  getComment,
+  getCommentThread,
+} from '../../repositories/misc'
 import { evaluateCourseCompletion } from '../../services/achievement.service'
 
-async function requireCourseMember(req: Request) {
-  const course = await Course.findById(req.params.courseId).orFail(
-    () => new AppError(404, 'Course not found')
-  )
-  assertCourseRole(course, req.user!._id, req.user!.role, ['student', 'instructor', 'admin'])
+async function requireCourseMember(req: Request): Promise<CourseRecord> {
+  const course = req.params.courseId ? await getCourseById(req.params.courseId) : null
+  if (!course) throw new AppError(404, 'Course not found')
+  assertCourseRole(course, req.user!.id, req.user!.role, ['student', 'instructor', 'admin'])
   return course
 }
 
 export const getAllVideos = asyncHandler(async (req: Request, res: Response) => {
   const course = await requireCourseMember(req)
-  res.json(course.getVideos())
+  res.json(getCourseVideos(course))
 })
 
 // Playback detail for a single module item (any lesson type, not just video — this module
@@ -27,113 +37,79 @@ export const getModuleItem = asyncHandler(async (req: Request, res: Response) =>
   const course = await requireCourseMember(req)
   const { moduleItemId } = req.params
   if (!moduleItemId) throw new AppError(400, 'Missing module item id')
-  const item = course.getModuleItem(moduleItemId)
+  const item = findModuleItem(course, moduleItemId)
   if (!item) throw new AppError(404, 'Module item not found')
 
-  const enrollment = getEnrollment(course, req.user!._id)
-  const completed = enrollment?.completedItems.some((id) => id.toString() === item._id.toString()) ?? false
+  const enrollment = getEnrollment(course, req.user!.id)
+  const completed = enrollment?.completedItems.includes(item.id) ?? false
 
   if (enrollment) {
-    await Course.updateOne(
-      { _id: course._id, 'enrollments.user': req.user!._id },
-      { $set: { 'enrollments.$.lastAccessedItemId': item._id, 'enrollments.$.lastAccessedAt': new Date() } }
-    )
+    await touchLastAccessed(course.id, req.user!.id, item.id)
   }
 
   const videoId = item.type === 'youtube' && item.url ? YOUTUBE_ID_REGEX.exec(item.url)?.[1] : undefined
 
-  res.json({ ...item.toJSON(), completed, videoId })
+  res.json({ ...item, completed, videoId })
 })
 
-// Idempotent: $addToSet never duplicates or races under concurrent completion requests, and
-// progress is always recomputed server-side afterward rather than trusted from the client.
+// Idempotent: the (enrollment, item) primary key never duplicates or races under concurrent
+// completion requests, and progress is always recomputed server-side afterward rather than
+// trusted from the client.
 export const markComplete = asyncHandler(async (req: Request, res: Response) => {
   const course = await requireCourseMember(req)
   const { moduleItemId } = req.params
   if (!moduleItemId) throw new AppError(400, 'Missing module item id')
-  const item = course.getModuleItem(moduleItemId)
+  const item = findModuleItem(course, moduleItemId)
   if (!item) throw new AppError(404, 'Module item not found')
 
-  const enrollment = getEnrollment(course, req.user!._id)
+  const enrollment = getEnrollment(course, req.user!.id)
   if (!enrollment) throw new AppError(409, 'Progress tracking requires an enrollment on this course')
 
-  await Course.updateOne(
-    { _id: course._id, 'enrollments.user': req.user!._id },
-    {
-      $addToSet: { 'enrollments.$.completedItems': item._id },
-      $set: { 'enrollments.$.lastAccessedItemId': item._id, 'enrollments.$.lastAccessedAt': new Date() },
-    }
-  )
+  await markItemComplete(course.id, req.user!.id, item.id)
 
-  const updated = await Course.findById(course._id).orFail(() => new AppError(404, 'Course not found'))
-  await evaluateCourseCompletion(updated, req.user!._id)
-  res.json(updated.computeProgress(req.user!._id))
+  const updated = await getCourseById(course.id)
+  if (!updated) throw new AppError(404, 'Course not found')
+  await evaluateCourseCompletion(updated, req.user!.id)
+  res.json(computeCourseProgress(updated, req.user!.id))
 })
 
 export const getAllComments = asyncHandler(async (req: Request, res: Response) => {
-  await requireCourseMember(req)
-  const comments = await LectureComments.findOne({ moduleItemId: req.params.moduleItemId }).populate(
-    'comments.user',
-    '_id name username photo'
-  )
-  res.json(comments ?? {})
+  const course = await requireCourseMember(req)
+  const thread = await getCommentThread(course.id, req.params.moduleItemId!)
+  res.json(thread ?? {})
 })
 
 export const createComment = asyncHandler(async (req: Request, res: Response) => {
-  await requireCourseMember(req)
-  const { courseId, moduleItemId } = req.params
+  const course = await requireCourseMember(req)
+  const { moduleItemId } = req.params
   const { comment } = req.body
   if (!comment) throw new AppError(400, 'missing comment')
-
-  const newComment = { user: req.user!._id, comment }
-  // findOne-then-conditionally-create was a check-then-act race: two concurrent first-comments
-  // on the same lesson could both find nothing and both create a separate thread document,
-  // silently losing whichever comment landed on the document that didn't win. upsert + the
-  // unique index on moduleItemId (lectureComments.model.ts) make this atomic instead.
-  let lectureComments
-  try {
-    lectureComments = await LectureComments.findOneAndUpdate(
-      { moduleItemId },
-      { $setOnInsert: { courseId, moduleItemId }, $push: { comments: newComment } },
-      { upsert: true, new: true }
-    )
-  } catch (error) {
-    if (!isDuplicateKeyError(error)) throw error
-    // A concurrent request won the upsert race and created the thread first — push onto it.
-    lectureComments = await LectureComments.findOneAndUpdate(
-      { moduleItemId },
-      { $push: { comments: newComment } },
-      { new: true }
-    ).orFail(() => new AppError(404, 'Lecture comments not found'))
+  if (!moduleItemId || !findModuleItem(course, moduleItemId)) {
+    throw new AppError(404, 'Module item not found')
   }
 
-  await lectureComments.populate('comments.user', '_id name username photo')
+  // One row per comment — no thread document to race over, so concurrent
+  // first-comments on the same lesson simply both land.
+  const thread = await addComment(course.id, moduleItemId, req.user!.id, comment)
 
-  res.json(lectureComments)
+  res.json(thread)
 })
 
 export const deleteComment = asyncHandler(async (req: Request, res: Response) => {
   const course = await requireCourseMember(req)
   const { moduleItemId, commentId } = req.params
   if (!commentId) throw new AppError(400, 'Missing comment id')
+  if (!moduleItemId) throw new AppError(400, 'Missing module item id')
 
-  const lectureComments = await LectureComments.findOne({ moduleItemId })
-  if (!lectureComments) throw new AppError(404, 'Lecture comments not found')
-
-  const comment = lectureComments.comments.id(commentId)
+  const comment = await getComment(moduleItemId, commentId)
   if (!comment) throw new AppError(404, 'Comment not found')
 
   // Only the comment's author (or an instructor/admin) may delete it.
-  if (
-    comment.user.toString() !== req.user!._id.toString() &&
-    !canModerateCourse(course, req.user!._id, req.user!.role)
-  ) {
+  if (comment.user !== req.user!.id && !canModerateCourse(course, req.user!.id, req.user!.role)) {
     throw new AppError(403, 'You cannot delete this comment')
   }
 
-  lectureComments.comments.pull(commentId)
-  await lectureComments.save()
-  await lectureComments.populate('comments.user', '_id name username photo')
+  const thread = await deleteCommentRecord(course.id, moduleItemId, commentId)
 
-  res.json(lectureComments)
+  res.json(thread)
 })

@@ -19,6 +19,9 @@ if (env.OTEL_ENABLED && env.OTEL_EXPORTER_OTLP_TRACES_ENDPOINT) {
     instrumentations: [
       getNodeAutoInstrumentations({
         '@opentelemetry/instrumentation-fs': { enabled: false },
+        // PostgreSQL (pg) is the database; no MongoDB instrumentation.
+        '@opentelemetry/instrumentation-mongoose': { enabled: false },
+        '@opentelemetry/instrumentation-mongodb': { enabled: false },
       }),
     ],
   })

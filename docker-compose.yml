@@ -1,11 +1,15 @@
 services:
-  mongo:
-    image: mongo:7.0
+  postgres:
+    image: postgres:17-alpine
     restart: unless-stopped
+    environment:
+      POSTGRES_DB: cognexa
+      POSTGRES_USER: cognexa
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-cognexa-local-dev}
     volumes:
-      - cognexa-mongo:/data/db
+      - cognexa-postgres:/var/lib/postgresql/data
     healthcheck:
-      test: ['CMD', 'mongosh', '--quiet', '--eval', "db.adminCommand('ping').ok"]
+      test: ['CMD-SHELL', 'pg_isready -U cognexa -d cognexa']
       interval: 10s
       timeout: 5s
       retries: 10
@@ -34,7 +38,7 @@ services:
       PORT: 4000
       APP_VERSION: ${APP_VERSION:-0.1.0-local}
       COMMIT_SHA: ${COMMIT_SHA:-development}
-      MONGODB_ATLAS_URI: mongodb://mongo:27017/cognexa
+      DATABASE_URL: postgres://cognexa:${POSTGRES_PASSWORD:-cognexa-local-dev}@postgres:5432/cognexa
       REDIS_URL: redis://redis:6379
       REDIS_REQUIRED: 'true'
       SECRET_KEY: ${SECRET_KEY:?Set SECRET_KEY to at least 32 random characters}
@@ -44,7 +48,7 @@ services:
       AI_SERVICE_URL: ${AI_SERVICE_URL:-}
       AI_SERVICE_API_KEY: ${AI_SERVICE_API_KEY:-}
     depends_on:
-      mongo:
+      postgres:
         condition: service_healthy
       redis:
         condition: service_healthy
@@ -74,5 +78,5 @@ services:
       - '8080:8080'
 
 volumes:
-  cognexa-mongo:
+  cognexa-postgres:
   cognexa-redis:

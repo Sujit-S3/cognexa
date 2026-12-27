@@ -1,4 +1,4 @@
-import mongoose from 'mongoose'
+import { pingDatabase } from '../db/client'
 import { env, isAiServiceConfigured, isCloudinaryConfigured } from '../config/env'
 import { pingRedis } from '../config/redis'
 
@@ -30,7 +30,7 @@ async function probe(url: string | undefined): Promise<DependencyState> {
 }
 
 export async function getDependencyHealth(includeOptionalProbes = true): Promise<DependencyHealth> {
-  const database: DependencyState = mongoose.connection.readyState === 1 ? 'connected' : 'disconnected'
+  const database: DependencyState = (await pingDatabase()) ? 'connected' : 'disconnected'
   const [redis, storage, aiProvider] = await Promise.all([
     pingRedis(),
     isCloudinaryConfigured

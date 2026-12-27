@@ -156,3 +156,12 @@ cold starts make this a small pilot, not a production SLA. Full detail:
 ## License
 
 Personal portfolio project by SURYA SUJIT S. All rights reserved.
+
+
+## Verified frontend walkthrough
+
+These actual local React frontend captures show the public landing and its interactive progress presentation. The displayed learner and numbers are illustrative UI examples, not actual enrolled users or production analytics. This preview did not authenticate or call paid providers; external hosting and backend setup remain pending.
+
+![Local public landing screen](docs/media/demo-landing.jpg)
+
+![Illustrative learning progress presentation](docs/media/demo-progress-preview.jpg)

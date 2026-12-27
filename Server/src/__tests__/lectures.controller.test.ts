@@ -1,14 +1,17 @@
 import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest'
-import { Types } from 'mongoose'
+import { randomUUID } from 'node:crypto'
 
 // lectures.controller.ts now calls achievement.service.ts (evaluateCourseCompletion), which logs
 // through config/logger.ts -> config/env.ts — env vars must exist before that first import.
-process.env.MONGODB_ATLAS_URI ??= 'mongodb://localhost:27017/cognexa-test'
+process.env.DATABASE_URL ??= 'postgres://postgres:postgres@127.0.0.1:54329/cognexa_test'
 process.env.SECRET_KEY ??= 'test-secret-key-that-is-at-least-32-characters-long'
 process.env.NODE_ENV = 'test'
 
-let Course: typeof import('../models/course.model').Course
-let LectureComments: typeof import('../models/lectureComments.model').LectureComments
+let enrollAtomic: typeof import('../repositories/courses').enrollAtomic
+let getCommentThread: typeof import('../repositories/misc').getCommentThread
+let listAchievementsForUser: typeof import('../repositories/misc').listAchievementsForUser
+let makeUser: typeof import('./fixtures').makeUser
+let makeCourse: typeof import('./fixtures').makeCourse
 let lectures: typeof import('../modules/lectures/lectures.controller')
 let invokeMiddleware: typeof import('./testHttp').invokeMiddleware
 let mockReq: typeof import('./testHttp').mockReq
@@ -17,8 +20,9 @@ let disconnectTestDb: typeof import('./testDb').disconnectTestDb
 let clearTestDb: typeof import('./testDb').clearTestDb
 
 beforeAll(async () => {
-  ;({ Course } = await import('../models/course.model'))
-  ;({ LectureComments } = await import('../models/lectureComments.model'))
+  ;({ enrollAtomic } = await import('../repositories/courses'))
+  ;({ getCommentThread, listAchievementsForUser } = await import('../repositories/misc'))
+  ;({ makeUser, makeCourse } = await import('./fixtures'))
   lectures = await import('../modules/lectures/lectures.controller')
   ;({ invokeMiddleware, mockReq } = await import('./testHttp'))
   ;({ connectTestDb, disconnectTestDb, clearTestDb } = await import('./testDb'))
@@ -33,14 +37,17 @@ afterAll(async () => {
   await disconnectTestDb()
 })
 
-function fakeUser(role: 'student' | 'instructor' | 'admin' = 'student') {
-  return { _id: new Types.ObjectId(), role }
+// Enrollments/submissions carry real foreign keys now, so the user has to be
+// a real row; only the {_id, role} shape the controller reads is faked.
+async function createUser(role: 'student' | 'instructor' | 'admin' = 'student') {
+  const user = await makeUser({ role })
+  return { _id: user._id, role: user.role }
 }
 
-async function createCourseWithEnrollment(studentId: Types.ObjectId) {
-  return Course.create({
+async function createCourseWithEnrollment(studentId: string) {
+  return makeCourse({
     name: 'Systems Thinking',
-    createdBy: new Types.ObjectId(),
+    createdBy: randomUUID(),
     modules: [
       {
         title: 'Module 1',
@@ -57,7 +64,7 @@ async function createCourseWithEnrollment(studentId: Types.ObjectId) {
 
 describe('GET /courses/:courseId/lectures/:moduleItemId', () => {
   it('returns item detail with completion state for an enrolled student', async () => {
-    const student = fakeUser()
+    const student = await createUser()
     const course = await createCourseWithEnrollment(student._id)
     const itemId = course.modules[0]!.moduleItems[0]!._id.toString()
 
@@ -70,8 +77,8 @@ describe('GET /courses/:courseId/lectures/:moduleItemId', () => {
   })
 
   it('allows a global admin to view content without a per-course enrollment', async () => {
-    const admin = fakeUser('admin')
-    const course = await createCourseWithEnrollment(new Types.ObjectId())
+    const admin = await createUser('admin')
+    const course = await createCourseWithEnrollment((await createUser())._id)
     const itemId = course.modules[0]!.moduleItems[0]!._id.toString()
 
     const { res, next } = await invokeMiddleware(
@@ -84,8 +91,8 @@ describe('GET /courses/:courseId/lectures/:moduleItemId', () => {
   })
 
   it('rejects a user with no enrollment on the course', async () => {
-    const outsider = fakeUser()
-    const course = await createCourseWithEnrollment(new Types.ObjectId())
+    const outsider = await createUser()
+    const course = await createCourseWithEnrollment((await createUser())._id)
     const itemId = course.modules[0]!.moduleItems[0]!._id.toString()
 
     const { next } = await invokeMiddleware(
@@ -98,13 +105,13 @@ describe('GET /courses/:courseId/lectures/:moduleItemId', () => {
   })
 
   it('404s for a module item id that does not exist on the course', async () => {
-    const student = fakeUser()
+    const student = await createUser()
     const course = await createCourseWithEnrollment(student._id)
 
     const { next } = await invokeMiddleware(
       lectures.getModuleItem,
       mockReq({
-        params: { courseId: course._id.toString(), moduleItemId: new Types.ObjectId().toString() },
+        params: { courseId: course._id.toString(), moduleItemId: randomUUID() },
         user: student,
       })
     )
@@ -115,7 +122,7 @@ describe('GET /courses/:courseId/lectures/:moduleItemId', () => {
 
 describe('POST /courses/:courseId/lectures/:moduleItemId/complete', () => {
   it('marks an item complete and returns updated progress', async () => {
-    const student = fakeUser()
+    const student = await createUser()
     const course = await createCourseWithEnrollment(student._id)
     const itemId = course.modules[0]!.moduleItems[0]!._id.toString()
     const req = mockReq({ params: { courseId: course._id.toString(), moduleItemId: itemId }, user: student })
@@ -128,7 +135,7 @@ describe('POST /courses/:courseId/lectures/:moduleItemId/complete', () => {
   })
 
   it('is idempotent under repeated completion of the same item', async () => {
-    const student = fakeUser()
+    const student = await createUser()
     const course = await createCourseWithEnrollment(student._id)
     const itemId = course.modules[0]!.moduleItems[0]!._id.toString()
     const buildReq = () =>
@@ -141,7 +148,7 @@ describe('POST /courses/:courseId/lectures/:moduleItemId/complete', () => {
   })
 
   it('reflects as completed on a subsequent item fetch', async () => {
-    const student = fakeUser()
+    const student = await createUser()
     const course = await createCourseWithEnrollment(student._id)
     const itemId = course.modules[0]!.moduleItems[0]!._id.toString()
     const buildReq = () =>
@@ -154,11 +161,10 @@ describe('POST /courses/:courseId/lectures/:moduleItemId/complete', () => {
   })
 
   it('issues a certificate once completing this item finishes the course (no other requirements)', async () => {
-    const { Achievement } = await import('../models/achievement.model')
-    const student = fakeUser()
-    const course = await Course.create({
+    const student = await createUser()
+    const course = await makeCourse({
       name: 'One Lesson Course',
-      createdBy: new Types.ObjectId(),
+      createdBy: randomUUID(),
       modules: [
         {
           title: 'Module 1',
@@ -176,17 +182,22 @@ describe('POST /courses/:courseId/lectures/:moduleItemId/complete', () => {
       mockReq({ params: { courseId: course._id.toString(), moduleItemId: itemId }, user: student })
     )
 
-    expect(await Achievement.countDocuments({ course: course._id, user: student._id })).toBe(1)
+    const achievements = (await listAchievementsForUser(student._id)).filter(
+      (achievement) =>
+        typeof achievement.course === 'object' &&
+        achievement.course !== null &&
+        achievement.course.id === course._id
+    )
+    expect(achievements).toHaveLength(1)
   })
 })
 
 describe('POST /courses/:courseId/lectures/:moduleItemId/comments', () => {
   it('never creates two comment threads for the same lesson under concurrent first-comments', async () => {
-    const studentA = fakeUser()
-    const studentB = fakeUser()
+    const studentA = await createUser()
+    const studentB = await createUser()
     const course = await createCourseWithEnrollment(studentA._id)
-    course.enrollments.push({ user: studentB._id, enrolledAs: 'student', completedItems: [] } as never)
-    await course.save()
+    await enrollAtomic(course.id, studentB._id, 'student')
     const itemId = course.modules[0]!.moduleItems[0]!._id.toString()
 
     // Two "concurrent" first-comments on the same lesson — before the atomic upsert fix, both
@@ -210,8 +221,10 @@ describe('POST /courses/:courseId/lectures/:moduleItemId/comments', () => {
       ),
     ])
 
-    const threads = await LectureComments.find({ moduleItemId: itemId })
-    expect(threads).toHaveLength(1)
-    expect(threads[0]!.comments).toHaveLength(2)
+    // Comments are one row each now — there is no thread document to
+    // duplicate; the single thread view for the lesson must hold both.
+    const thread = await getCommentThread(course.id, itemId)
+    expect(thread).not.toBeNull()
+    expect(thread!.comments).toHaveLength(2)
   })
 })

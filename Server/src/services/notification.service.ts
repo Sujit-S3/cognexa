@@ -1,14 +1,15 @@
-import { Types } from 'mongoose'
-import { Notification, NotificationDocument, NotificationType } from '../models/notification.model'
+import type { NotificationType } from '../db/schema'
+import type { NotificationRecord } from '../domain/types'
+import { createNotificationRecord } from '../repositories/misc'
 
 export interface CreateNotificationInput {
-  user: Types.ObjectId | string
+  user: string
   type: NotificationType
   title: string
   body: string
   link?: string
 }
 
-export async function createNotification(input: CreateNotificationInput): Promise<NotificationDocument> {
-  return Notification.create(input)
+export async function createNotification(input: CreateNotificationInput): Promise<NotificationRecord> {
+  return createNotificationRecord(input)
 }

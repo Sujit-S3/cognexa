@@ -1,15 +1,13 @@
-import { Types } from 'mongoose'
-import { CourseDocument, EnrollmentRole } from '../models/course.model'
+import { getEnrollment } from '../domain/courseLogic'
+import type { CourseRecord, EnrollmentRole } from '../domain/types'
 import { AppError } from './AppError'
 
-export function getEnrollment(course: CourseDocument, userId: Types.ObjectId | string) {
-  return course.enrollments.find((e) => e.user.toString() === userId.toString())
-}
+export { getEnrollment }
 
 // Throws 403 unless the user is a global admin or holds one of `allowed` roles on this specific course.
 export function assertCourseRole(
-  course: CourseDocument,
-  userId: Types.ObjectId | string,
+  course: Pick<CourseRecord, 'enrollments'>,
+  userId: string,
   globalRole: string,
   allowed: EnrollmentRole[]
 ): void {
@@ -22,8 +20,8 @@ export function assertCourseRole(
 }
 
 export function assertSelfEnrollmentOpen(
-  course: CourseDocument,
-  userId: Types.ObjectId | string,
+  course: Pick<CourseRecord, 'enrollments' | 'status'>,
+  userId: string,
   globalRole: string
 ): void {
   if (course.status === 'published') return
@@ -31,8 +29,8 @@ export function assertSelfEnrollmentOpen(
 }
 
 export function canModerateCourse(
-  course: CourseDocument,
-  userId: Types.ObjectId | string,
+  course: Pick<CourseRecord, 'enrollments'>,
+  userId: string,
   globalRole: string
 ): boolean {
   if (globalRole === 'admin') return true

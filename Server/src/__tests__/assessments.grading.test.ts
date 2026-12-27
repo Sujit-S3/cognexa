@@ -43,9 +43,9 @@ describe('isAnswerCorrect', () => {
 
 describe('gradeQuizAttempt', () => {
   const questions = [
-    { _id: 'q1', type: 'mcq' as const, correctAnswers: ['A'], points: 2 },
-    { _id: 'q2', type: 'multiple_select' as const, correctAnswers: ['A', 'B'], points: 3 },
-    { _id: 'q3', type: 'fill_blank' as const, correctAnswers: ['blue'], points: 1 },
+    { id: 'q1', type: 'mcq' as const, correctAnswers: ['A'], points: 2 },
+    { id: 'q2', type: 'multiple_select' as const, correctAnswers: ['A', 'B'], points: 3 },
+    { id: 'q3', type: 'fill_blank' as const, correctAnswers: ['blue'], points: 1 },
   ]
 
   it('sums points across correct answers and computes a percentage', () => {
@@ -75,7 +75,7 @@ describe('gradeQuizAttempt', () => {
 
   it('applies the passing score threshold as an inclusive boundary', () => {
     const result = gradeQuizAttempt(
-      [{ _id: 'q1', type: 'mcq' as const, correctAnswers: ['A'], points: 1 }],
+      [{ id: 'q1', type: 'mcq' as const, correctAnswers: ['A'], points: 1 }],
       [{ questionId: 'q1', response: ['A'] }],
       100
     )

@@ -35,7 +35,7 @@ The execution plan assumes:
 
 - English-first launch, with localization-ready content and UI identifiers.
 - Responsive web is the primary client; native mobile is not an MVP dependency.
-- MongoDB remains the system of record during modernization.
+- PostgreSQL is the system of record (migrated from MongoDB; see ADR 0002).
 - Course video is delivered by a managed video provider; the API stores playback metadata, not raw video bytes.
 - Payments, organization tenancy, and proctoring are feature-flagged releases after the learning core is stable.
 - Real AI inference is performed by a server-side gateway with usage limits and safety controls.
@@ -138,7 +138,7 @@ As a learner, I can submit exactly once before a deadline and obtain a durable r
 
 - The API owns deadline and attempt checks; the client clock is advisory only.
 - Idempotency keys prevent duplicate submissions during retries.
-- File uploads are scanned, type/size constrained, and stored outside MongoDB.
+- File uploads are scanned, type/size constrained, and stored outside PostgreSQL.
 - Objective grading is deterministic; AI-assisted grading remains reviewable and appealable.
 - A submission receipt records server time, attempt, version, and content hash.
 
@@ -161,9 +161,9 @@ Current implementation: `evaluateCourseCompletion` runs after every lesson-compl
 
 - A pnpm/Turborepo workspace coordinates the supported web and API packages.
 - The API is a modular monolith with route/controller/service/repository boundaries. Domain events isolate notifications, analytics, search indexing, and AI jobs.
-- MongoDB transactions are used for multi-document invariants and require a replica set in production.
+- PostgreSQL transactions, foreign keys, and unique/partial indexes enforce multi-row invariants (session rotation, enrollment, workspace autosave, certificates).
 - Redis is introduced when horizontally scaled rate limits, queues, locks, and ephemeral presence are needed; it is not the source of truth.
-- Files use private object storage with signed URLs, malware scanning, lifecycle policies, and metadata in MongoDB.
+- Files use private object storage with signed URLs, malware scanning, lifecycle policies, and metadata in PostgreSQL.
 - All new external contracts are versioned under `/api/v1` and described by OpenAPI.
 
 ### Frontend state
@@ -252,14 +252,14 @@ A release is accepted only when:
 
 ## 10. Major risks and recommended choices
 
-| Risk                                    | Recommendation                                                                          | Trade-off / alternative                                                           |
-| --------------------------------------- | --------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------- |
-| Dual legacy and modern paths diverge    | Freeze legacy and migrate by domain behind versioned contracts                          | Big-bang rewrite is cleaner on paper but much riskier                             |
-| Mongo relationships become inconsistent | Use explicit references, unique compound indexes, transactions, and repair jobs         | PostgreSQL would strengthen relational invariants but requires a costly migration |
-| AI cost/quality volatility              | Server gateway, model routing, quotas, caching, evaluation set, kill switch             | Direct browser calls are simpler but expose credentials and remove governance     |
-| Video cost and reliability              | Buy managed encoding/delivery first                                                     | Self-hosting offers control but creates a specialized operations burden           |
-| Premature microservices                 | Keep a modular monolith and extract only independently scaling, failure-prone workloads | Microservices add deployment and data consistency overhead                        |
-| Proctoring privacy exposure             | Make it optional, consented, minimal-retention, and legally reviewed                    | Avoid proctoring entirely where business requirements allow                       |
+| Risk                                 | Recommendation                                                                          | Trade-off / alternative                                                       |
+| ------------------------------------ | --------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------- |
+| Dual legacy and modern paths diverge | Freeze legacy and migrate by domain behind versioned contracts                          | Big-bang rewrite is cleaner on paper but much riskier                         |
+| Relational invariants drift          | Foreign keys, unique/partial indexes, and transactions in PostgreSQL (ADR 0002)         | JSONB snapshots must stay limited to genuinely document-shaped values         |
+| AI cost/quality volatility           | Server gateway, model routing, quotas, caching, evaluation set, kill switch             | Direct browser calls are simpler but expose credentials and remove governance |
+| Video cost and reliability           | Buy managed encoding/delivery first                                                     | Self-hosting offers control but creates a specialized operations burden       |
+| Premature microservices              | Keep a modular monolith and extract only independently scaling, failure-prone workloads | Microservices add deployment and data consistency overhead                    |
+| Proctoring privacy exposure          | Make it optional, consented, minimal-retention, and legally reviewed                    | Avoid proctoring entirely where business requirements allow                   |
 
 ## 11. Success metrics
 

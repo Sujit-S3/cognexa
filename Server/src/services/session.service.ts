@@ -1,8 +1,15 @@
 import crypto from 'crypto'
 import type { Request, Response } from 'express'
 import { env } from '../config/env'
-import { Session } from '../models/session.model'
-import { User, type UserDocument } from '../models/user.model'
+import {
+  createSession,
+  deleteSessionById,
+  deleteSessionByTokenHash,
+  findSessionByTokenHash,
+  rotateSessionRecord,
+} from '../repositories/sessions'
+import { findUserById, generateAuthToken } from '../repositories/users'
+import type { UserRecord } from '../domain/types'
 import { AppError } from '../utils/AppError'
 
 const refreshTtlMs = env.REFRESH_TOKEN_TTL_DAYS * 24 * 60 * 60 * 1000
@@ -64,10 +71,10 @@ type SessionAttrs = {
   ipHash?: string
 }
 
-export async function issueSession(req: Request, res: Response, user: UserDocument): Promise<string> {
+export async function issueSession(req: Request, res: Response, user: UserRecord): Promise<string> {
   const refreshToken = createRefreshToken()
-  await Session.create({
-    user: user._id,
+  await createSession({
+    user: user.id,
     tokenHash: hashRefreshToken(refreshToken),
     expiresAt: new Date(Date.now() + refreshTtlMs),
     lastSeenAt: new Date(),
@@ -75,51 +82,37 @@ export async function issueSession(req: Request, res: Response, user: UserDocume
   })
 
   setRefreshCookie(res, refreshToken)
-  return user.generateAuthToken()
+  return generateAuthToken(user)
 }
 
 export async function rotateSession(
   req: Request,
   res: Response
-): Promise<{ user: UserDocument; token: string }> {
+): Promise<{ user: UserRecord; token: string }> {
   const currentToken = readCookie(req, env.REFRESH_COOKIE_NAME)
   if (!currentToken) throw new AppError(401, 'Session expired')
 
   const currentHash = hashRefreshToken(currentToken)
-  const session = await Session.findOne({
-    tokenHash: currentHash,
-    expiresAt: { $gt: new Date() },
-  }).select('+tokenHash')
+  const session = await findSessionByTokenHash(currentHash)
 
   if (!session) {
     clearRefreshCookie(res)
     throw new AppError(401, 'Session expired')
   }
 
-  const user = await User.findById(session.user)
+  const user = await findUserById(session.user)
   if (!user || !user.isActive) {
-    await session.deleteOne()
+    await deleteSessionById(session.id)
     clearRefreshCookie(res)
     throw new AppError(401, 'Session expired')
   }
 
   const nextRefreshToken = createRefreshToken()
-  const rotated = await Session.findOneAndUpdate(
-    {
-      _id: session._id,
-      tokenHash: currentHash,
-      expiresAt: { $gt: new Date() },
-    },
-    {
-      $set: {
-        tokenHash: hashRefreshToken(nextRefreshToken),
-        expiresAt: new Date(Date.now() + refreshTtlMs),
-        lastSeenAt: new Date(),
-        ...requestMetadata(req),
-      },
-    },
-    { new: true }
-  )
+  const rotated = await rotateSessionRecord(session.id, currentHash, {
+    tokenHash: hashRefreshToken(nextRefreshToken),
+    expiresAt: new Date(Date.now() + refreshTtlMs),
+    ...requestMetadata(req),
+  })
 
   // A concurrent request or replay may have consumed the token after the
   // initial lookup. The compare-and-swap ensures only one rotation succeeds.
@@ -129,7 +122,7 @@ export async function rotateSession(
   }
 
   setRefreshCookie(res, nextRefreshToken)
-  return { user, token: await user.generateAuthToken() }
+  return { user, token: generateAuthToken(user) }
 }
 
 export function currentRefreshToken(req: Request): string | undefined {
@@ -138,6 +131,6 @@ export function currentRefreshToken(req: Request): string | undefined {
 
 export async function revokeCurrentSession(req: Request, res: Response): Promise<void> {
   const token = currentRefreshToken(req)
-  if (token) await Session.deleteOne({ tokenHash: hashRefreshToken(token) })
+  if (token) await deleteSessionByTokenHash(hashRefreshToken(token))
   clearRefreshCookie(res)
 }

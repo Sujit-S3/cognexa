@@ -1,97 +1,101 @@
 import { Request, Response } from 'express'
-import { Course, type CourseDocument } from '../../models/course.model'
 import { asyncHandler } from '../../middleware/asyncHandler'
 import { AppError } from '../../utils/AppError'
 import { assertCourseRole, getEnrollment } from '../../utils/courseAccess'
 import { requireParam } from '../../utils/httpParams'
+import type { CourseModuleRecord, CourseRecord } from '../../domain/types'
+import {
+  addCourseModule,
+  deleteCourseModule,
+  getCourseById,
+  updateCourseModule,
+} from '../../repositories/courses'
 
-function canViewProtectedCurriculum(course: CourseDocument | null, req: Request) {
+function canViewProtectedCurriculum(course: CourseRecord | null, req: Request) {
   if (!course || !req.user) return false
-  return req.user.role === 'admin' || Boolean(getEnrollment(course, req.user._id))
+  return req.user.role === 'admin' || Boolean(getEnrollment(course, req.user.id))
 }
 
-function publicModule(module: { toJSON(): unknown }): Record<string, unknown> {
-  const result = module.toJSON() as unknown as Record<string, unknown> & {
-    moduleItems?: Array<Record<string, unknown>>
+function publicModule(courseModule: CourseModuleRecord): Record<string, unknown> {
+  return {
+    ...courseModule,
+    moduleItems: courseModule.moduleItems.map(
+      ({ url: _url, content: _content, asset: _asset, ...item }) => item
+    ),
   }
-  result.moduleItems = result.moduleItems?.map(
-    ({ url: _url, content: _content, asset: _asset, ...item }) => item
-  )
-  return result
+}
+
+async function requireCourse(courseId: string | undefined): Promise<CourseRecord> {
+  const course = courseId ? await getCourseById(courseId) : null
+  if (!course) throw new AppError(404, 'Course not found')
+  return course
 }
 
 export const getAllModules = asyncHandler(async (req: Request, res: Response) => {
-  const course = await Course.findById(req.params.courseId).orFail(
-    () => new AppError(404, 'Course not found')
-  )
+  const course = await requireCourse(req.params.courseId)
   const canViewFull = canViewProtectedCurriculum(course, req)
   if (course.status !== 'published' && !canViewFull) throw new AppError(404, 'Course not found')
 
   res
     .set('cache-control', canViewFull ? 'private, no-store' : 'public, max-age=60')
-    .json(canViewFull ? course.modulesJSON() : { modules: course.modules.map(publicModule) })
+    .json(canViewFull ? { modules: course.modules } : { modules: course.modules.map(publicModule) })
 })
 
 export const getOneModule = asyncHandler(async (req: Request, res: Response) => {
-  const course = await Course.findById(req.params.courseId).orFail(
-    () => new AppError(404, 'Course not found')
-  )
-  const result = course.modules.id(requireParam(req, 'id'))
+  const course = await requireCourse(req.params.courseId)
+  const result = course.modules.find((courseModule) => courseModule.id === requireParam(req, 'id'))
   if (!result) throw new AppError(404, 'Module not found')
   const canViewFull = canViewProtectedCurriculum(course, req)
   if (course.status !== 'published' && !canViewFull) throw new AppError(404, 'Course not found')
   res
     .set('cache-control', canViewFull ? 'private, no-store' : 'public, max-age=60')
-    .json(canViewFull ? result.toJSON() : publicModule(result))
+    .json(canViewFull ? result : publicModule(result))
 })
 
 export const createModule = asyncHandler(async (req: Request, res: Response) => {
   if (!req.body.title) throw new AppError(400, 'missing Module title')
 
-  const course = await Course.findById(req.params.courseId).orFail(
-    () => new AppError(404, 'Course not found')
-  )
-  assertCourseRole(course, req.user!._id, req.user!.role, ['instructor', 'admin'])
+  const course = await requireCourse(req.params.courseId)
+  assertCourseRole(course, req.user!.id, req.user!.role, ['instructor', 'admin'])
 
-  course.modules.push({
+  const updatedCourse = await addCourseModule(course.id, {
     title: req.body.title,
     description: req.body.description,
-    order: course.modules.length,
-    moduleItems: [],
-  } as never)
-  const updatedCourse = await course.save()
+  })
 
-  res.json(updatedCourse.modulesJSON())
+  res.json({ modules: updatedCourse!.modules })
 })
 
 export const updateModule = asyncHandler(async (req: Request, res: Response) => {
-  const course = await Course.findById(req.params.courseId).orFail(
-    () => new AppError(404, 'Course not found')
-  )
-  assertCourseRole(course, req.user!._id, req.user!.role, ['instructor', 'admin'])
+  const course = await requireCourse(req.params.courseId)
+  assertCourseRole(course, req.user!.id, req.user!.role, ['instructor', 'admin'])
 
-  const updatedModule = course.modules.id(requireParam(req, 'id'))
-  if (!updatedModule) throw new AppError(404, 'Module not found')
+  const moduleId = requireParam(req, 'id')
+  if (!course.modules.some((courseModule) => courseModule.id === moduleId)) {
+    throw new AppError(404, 'Module not found')
+  }
 
-  if (req.body.title !== undefined) updatedModule.title = req.body.title
-  if (req.body.description !== undefined) updatedModule.description = req.body.description
-  if (req.body.order !== undefined) updatedModule.order = req.body.order
-  const result = await course.save()
+  await updateCourseModule(course.id, moduleId, {
+    ...(req.body.title !== undefined ? { title: req.body.title } : {}),
+    ...(req.body.description !== undefined ? { description: req.body.description } : {}),
+    ...(req.body.order !== undefined ? { order: req.body.order } : {}),
+  })
+  const result = await requireCourse(course.id)
 
-  res.json(result.modulesJSON())
+  res.json({ modules: result.modules })
 })
 
 export const deleteModule = asyncHandler(async (req: Request, res: Response) => {
-  const course = await Course.findById(req.params.courseId).orFail(
-    () => new AppError(404, 'Course not found')
-  )
-  assertCourseRole(course, req.user!._id, req.user!.role, ['instructor', 'admin'])
+  const course = await requireCourse(req.params.courseId)
+  assertCourseRole(course, req.user!.id, req.user!.role, ['instructor', 'admin'])
 
-  const moduleToDelete = course.modules.id(requireParam(req, 'id'))
-  if (!moduleToDelete) throw new AppError(404, 'Module not found')
+  const moduleId = requireParam(req, 'id')
+  if (!course.modules.some((courseModule) => courseModule.id === moduleId)) {
+    throw new AppError(404, 'Module not found')
+  }
 
-  course.modules.pull(req.params.id)
-  const result = await course.save()
+  await deleteCourseModule(course.id, moduleId)
+  const result = await requireCourse(course.id)
 
-  res.json(result.modulesJSON())
+  res.json({ modules: result.modules })
 })

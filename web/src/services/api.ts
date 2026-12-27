@@ -594,7 +594,7 @@ export const coursesApi = {
 }
 
 // Instructor workspace uses dedicated ownership-checked endpoints. Drafts are
-// persisted in MongoDB; browser state is only an optimistic editing buffer.
+// persisted in PostgreSQL; browser state is only an optimistic editing buffer.
 export const instructorApi = {
   getDashboard: async () => {
     const res = await api.get<InstructorDashboardView>('/instructor/dashboard')

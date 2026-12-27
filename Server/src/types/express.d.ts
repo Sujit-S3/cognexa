@@ -1,9 +1,9 @@
-import { UserDocument } from '../models/user.model'
+import { UserRecord } from '../domain/types'
 
 declare global {
   namespace Express {
     interface Request {
-      user?: UserDocument
+      user?: UserRecord
       token?: string
     }
   }

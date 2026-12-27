@@ -1,4 +1,4 @@
-import { BuilderQuestionAttrs } from '../../models/course.model'
+import type { BuilderQuestionRecord } from '../../domain/types'
 
 function normalize(value: string): string {
   return value.trim().toLowerCase().replace(/\s+/g, ' ')
@@ -14,7 +14,7 @@ export interface AnswerInput {
 // all-or-nothing set equality (the schema has no partial-credit field to key off), and
 // fill_blank matches (normalized) against any accepted phrasing.
 export function isAnswerCorrect(
-  question: Pick<BuilderQuestionAttrs, 'type' | 'correctAnswers'>,
+  question: Pick<BuilderQuestionRecord, 'type' | 'correctAnswers'>,
   response: string[]
 ): boolean {
   const correct = question.correctAnswers
@@ -57,16 +57,14 @@ export interface QuizGradeResult {
 // sensitive correct-answer data at rest. A question deleted after the attempt started is simply
 // worth 0 instead of failing the whole grading pass.
 export function gradeQuizAttempt(
-  questions: Array<
-    Pick<BuilderQuestionAttrs, 'type' | 'correctAnswers' | 'points'> & { _id: { toString(): string } }
-  >,
+  questions: Array<Pick<BuilderQuestionRecord, 'type' | 'correctAnswers' | 'points'> & { id: string }>,
   answers: AnswerInput[],
   passingScore: number
 ): QuizGradeResult {
   const answersByQuestion = new Map(answers.map((answer) => [answer.questionId, answer.response]))
 
   const results = questions.map((question) => {
-    const questionId = String(question._id)
+    const questionId = question.id
     const response = answersByQuestion.get(questionId) ?? []
     const correct = response.length > 0 && isAnswerCorrect(question, response)
     return {

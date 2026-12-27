@@ -2,9 +2,13 @@ import { describe, it, expect, beforeAll, afterAll } from 'vitest'
 import type { Application } from 'express'
 import type { Server } from 'http'
 
-// Boot the app in isolation (no DB required) and exercise the routes that don't touch Mongo:
+// Boot the app in isolation (no DB required) and exercise the routes that don't touch PostgreSQL:
 // health, 404 handling, and request validation. This locks the security/error/validation wiring.
-process.env.MONGODB_ATLAS_URI ??= 'mongodb://localhost:27017/cognexa-test'
+// Force an unreachable database: readiness must report disconnected here even
+// when CI provides a live Postgres for the integration tests (the health ping
+// would otherwise succeed against it). Restored in afterAll.
+const originalDatabaseUrl = process.env.DATABASE_URL
+process.env.DATABASE_URL = 'postgres://postgres:postgres@127.0.0.1:1/cognexa_test'
 process.env.SECRET_KEY ??= 'test-secret-key-that-is-at-least-32-characters-long'
 process.env.METRICS_AUTH_TOKEN ??= 'test-metrics-token-that-is-at-least-32-characters'
 process.env.NODE_ENV = 'test'
@@ -27,6 +31,8 @@ beforeAll(async () => {
 }, 30_000)
 
 afterAll(async () => {
+  if (originalDatabaseUrl === undefined) delete process.env.DATABASE_URL
+  else process.env.DATABASE_URL = originalDatabaseUrl
   if (!server) return
   await new Promise<void>((resolve, reject) => {
     server.close((error) => (error ? reject(error) : resolve()))
@@ -112,7 +118,7 @@ describe('app wiring', () => {
     expect(body.error).toBe('Validation failed')
   })
 
-  it('rejects malformed public course identifiers before querying MongoDB', async () => {
+  it('rejects malformed public course identifiers before querying PostgreSQL', async () => {
     const res = await fetch(`${baseUrl}/api/v1/courses/not-an-object-id`)
     expect(res.status).toBe(422)
     expect(await res.json()).toMatchObject({ error: 'Validation failed' })

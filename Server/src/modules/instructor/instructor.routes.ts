@@ -15,7 +15,12 @@ import {
 export const instructorRouter = Router()
 export const uploadRouter = Router()
 
-const objectId = z.string().regex(/^[a-f\d]{24}$/i, 'Invalid identifier')
+const objectId = z
+  .string()
+  .regex(
+    /^(?:[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}|[a-f\d]{24})$/i,
+    'Invalid identifier'
+  )
 const gradeParamsSchema = z.object({ courseId: objectId, submissionId: objectId }).strict()
 
 instructorRouter.use(authenticate, requireRole('instructor', 'admin'))

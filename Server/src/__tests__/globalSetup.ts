@@ -1,34 +1,25 @@
 import type { TestProject } from 'vitest/node'
-import { MongoMemoryServer } from 'mongodb-memory-server'
-import { localTestMongoUri } from './testDbSafety'
+import { localTestPostgresUrl } from './testDbSafety'
 
 declare module 'vitest' {
   export interface ProvidedContext {
-    mongoUri: string
+    postgresUrl: string | null
   }
 }
 
-// CI supplies a disposable, loopback-only replica set. Local development retains a single
-// shared MongoMemoryServer process; neither path may resolve to an external database.
+// CI supplies a disposable, loopback-only Postgres service container. Locally, each test
+// file runs against an embedded PGlite instance instead (see testDb.ts), so no local
+// Postgres install is needed; neither path may resolve to an external database.
 export default async function setup(project: TestProject) {
-  const explicitUri = process.env.COGNEXA_TEST_MONGO_URI
-  if (explicitUri) {
-    project.provide('mongoUri', localTestMongoUri(explicitUri))
+  const explicitUrl = process.env.COGNEXA_TEST_DATABASE_URL
+  if (explicitUrl) {
+    project.provide('postgresUrl', localTestPostgresUrl(explicitUrl))
     return
   }
 
   if (process.env.CI) {
-    throw new Error('CI must provide its disposable COGNEXA_TEST_MONGO_URI')
+    throw new Error('CI must provide its disposable COGNEXA_TEST_DATABASE_URL')
   }
 
-  const mongod = await MongoMemoryServer.create()
-  try {
-    project.provide('mongoUri', localTestMongoUri(mongod.getUri(), false))
-  } catch (error) {
-    await mongod.stop()
-    throw error
-  }
-  return async () => {
-    await mongod.stop()
-  }
+  project.provide('postgresUrl', null)
 }

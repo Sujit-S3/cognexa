@@ -2,7 +2,7 @@
 
 ## Decision summary
 
-Cognexa uses a modular monolith for the current transactional core, a React single-page application for authenticated workflows, MongoDB as the system of record, and provider-backed email, course media, and AI integrations. The wider diagram and domain model in this document are the target architecture; unimplemented components are identified below and in the capability matrix.
+Cognexa uses a modular monolith for the current transactional core, a React single-page application for authenticated workflows, PostgreSQL (Neon in hosted environments) as the system of record, and provider-backed email, course media, and AI integrations. The wider diagram and domain model in this document are the target architecture; unimplemented components are identified below and in the capability matrix.
 
 The supported runtime is `web/` plus `Server/src/`. Legacy code is frozen and removed domain-by-domain after parity, data validation, and rollback windows.
 
@@ -11,7 +11,7 @@ flowchart LR
   Browser[React web/PWA] --> Edge[CDN + WAF + TLS]
   Edge --> Web[Static web assets]
   Edge --> API[Express API /api/v1]
-  API --> Mongo[(MongoDB replica set)]
+  API --> DB[(PostgreSQL — Neon)]
   API --> Redis[(Redis cache/limits/queues)]
   API --> Objects[(Private object storage)]
   API --> Jobs[Background workers]
@@ -111,7 +111,7 @@ Recommended collection rules and indexes:
 | notifications  | `{user, readAt, createdAt}`; TTL for ephemeral categories                    |
 | auditEvents    | tenant/time; actor/time; resource/time; append-only archive policy           |
 
-Large content, binaries, transcripts, exports, and uploaded answers do not belong in MongoDB. Store object metadata, ownership, checksum, scan status, and lifecycle state in MongoDB; store bytes privately in S3/R2-compatible storage.
+Large content, binaries, transcripts, exports, and uploaded answers do not belong in PostgreSQL. Store object metadata, ownership, checksum, scan status, and lifecycle state in PostgreSQL; store bytes privately in S3/R2-compatible storage.
 
 ## API contracts
 
@@ -152,7 +152,7 @@ flowchart LR
   CL --> Z
 ```
 
-- MongoDB is the draft source of truth; Zustand holds only the current editing buffer.
+- PostgreSQL is the draft source of truth; Zustand holds only the current editing buffer.
 - Each autosave sends `draftVersion`. A stale writer receives `409 Conflict` instead of silently overwriting another device's work.
 - Modules, lessons, builder quizzes, questions, assignments, rubrics, and asset metadata are embedded in the authoring aggregate so nested ordering is saved atomically.
 - Status transitions are explicit and server-enforced. Review and publication run a full readiness check; the API returns every blocking issue to the UI.
@@ -164,7 +164,7 @@ This slice does not replace the future immutable `courseVersions` model. Publish
 ## Scaling and resilience
 
 - Stateless API replicas sit behind a load balancer; sessions, limits, and jobs are not process-local.
-- MongoDB uses a managed replica set, point-in-time recovery, connection pool budgets, and tested restores.
+- PostgreSQL runs on Neon when hosted (pooled endpoint for app traffic, direct endpoint for migrations, TLS required), with point-in-time recovery and tested restores; local development uses a local Postgres or Docker Compose.
 - Read-heavy catalog/course responses use CDN or Redis caching with explicit invalidation.
 - Queue consumers scale independently and protect external providers with concurrency limits and circuit breakers.
 - Backpressure rejects or queues work before exhausting database/provider capacity.

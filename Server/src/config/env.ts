@@ -27,9 +27,20 @@ const envSchema = z
     COMMIT_SHA: z.string().default('development'),
     LOG_LEVEL: z.enum(['fatal', 'error', 'warn', 'info', 'debug', 'trace', 'silent']).default('info'),
 
-    MONGODB_ATLAS_URI: z
+    // PostgreSQL connection string. On Neon use the pooled endpoint
+    // (host contains "-pooler") for the app and the direct endpoint for
+    // migrations; both must keep sslmode=require outside local development.
+    DATABASE_URL: z
       .string()
-      .regex(/^mongodb(?:\+srv)?:\/\//, 'MONGODB_ATLAS_URI must be a MongoDB connection URI'),
+      .regex(/^postgres(?:ql)?:\/\//, 'DATABASE_URL must be a PostgreSQL connection URI'),
+    DATABASE_DIRECT_URL: z.preprocess(
+      (value) => (typeof value === 'string' && value.trim() === '' ? undefined : value),
+      z
+        .string()
+        .regex(/^postgres(?:ql)?:\/\//, 'DATABASE_DIRECT_URL must be a PostgreSQL connection URI')
+        .optional()
+    ),
+    DATABASE_POOL_MAX: z.coerce.number().int().min(1).max(50).default(10),
 
     SECRET_KEY: z
       .string()
@@ -196,6 +207,14 @@ const envSchema = z
           code: z.ZodIssueCode.custom,
           path: ['REDIS_URL'],
           message: 'REDIS_URL is required for distributed production rate limits',
+        })
+      }
+
+      if (!/[?&]sslmode=(require|verify-ca|verify-full)/.test(values.DATABASE_URL)) {
+        context.addIssue({
+          code: z.ZodIssueCode.custom,
+          path: ['DATABASE_URL'],
+          message: 'DATABASE_URL must require SSL (sslmode=require) in staging and production',
         })
       }
 

@@ -1,7 +1,12 @@
 import { z } from 'zod'
 import { uploadedAssetSchema } from '../instructor/instructor.validation'
 
-const objectId = z.string().regex(/^[a-f\d]{24}$/i, 'Invalid identifier')
+const objectId = z
+  .string()
+  .regex(
+    /^(?:[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}|[a-f\d]{24})$/i,
+    'Invalid identifier'
+  )
 
 export const assessmentParamsSchema = z.object({ courseId: objectId, assessmentId: objectId }).strict()
 export const submissionParamsSchema = z.object({ submissionId: objectId }).strict()

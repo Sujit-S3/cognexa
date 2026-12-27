@@ -11,7 +11,7 @@
     },
     "test": {
       "cache": false,
-      "env": ["CI", "COGNEXA_TEST_MONGO_URI", "MONGOMS_SYSTEM_BINARY", "MONGOMS_VERSION"],
+      "env": ["CI", "COGNEXA_TEST_DATABASE_URL"],
       "dependsOn": ["^build"],
       "outputs": []
     },

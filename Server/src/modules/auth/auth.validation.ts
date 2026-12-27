@@ -3,7 +3,14 @@ import { z } from 'zod'
 const phoneRegex = /^\d{3}-\d{3}-\d{4}$/
 
 export const sessionIdParamsSchema = z
-  .object({ sessionId: z.string().regex(/^[a-f\d]{24}$/i, 'Invalid session identifier') })
+  .object({
+    sessionId: z
+      .string()
+      .regex(
+        /^(?:[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}|[a-f\d]{24})$/i,
+        'Invalid session identifier'
+      ),
+  })
   .strict()
 
 export const resetTokenParamsSchema = z

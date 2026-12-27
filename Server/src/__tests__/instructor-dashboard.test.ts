@@ -1,13 +1,16 @@
 import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest'
-import { Types } from 'mongoose'
 
-process.env.MONGODB_ATLAS_URI ??= 'mongodb://localhost:27017/cognexa-test'
+// The controller imports config/env.ts transitively — env vars must exist before that first
+// import, so set them and defer the imports under test (Pattern B).
+process.env.DATABASE_URL ??= 'postgres://postgres:postgres@127.0.0.1:54329/cognexa_test'
 process.env.SECRET_KEY ??= 'test-secret-key-that-is-at-least-32-characters-long'
 process.env.NODE_ENV = 'test'
 
-let Course: typeof import('../models/course.model').Course
-let User: typeof import('../models/user.model').User
-let AssessmentSubmission: typeof import('../models/assessmentSubmission.model').AssessmentSubmission
+let createSubmission: typeof import('../repositories/submissions').createSubmission
+let getSubmissionById: typeof import('../repositories/submissions').getSubmissionById
+let deleteUser: typeof import('../repositories/users').deleteUser
+let makeUser: typeof import('./fixtures').makeUser
+let makeCourse: typeof import('./fixtures').makeCourse
 let getSubmissionsQueue: typeof import('../modules/instructor/instructor.controller').getSubmissionsQueue
 let gradeSubmission: typeof import('../modules/instructor/instructor.controller').gradeSubmission
 let getDashboard: typeof import('../modules/instructor/instructor.controller').getDashboard
@@ -18,9 +21,9 @@ let disconnectTestDb: typeof import('./testDb').disconnectTestDb
 let clearTestDb: typeof import('./testDb').clearTestDb
 
 beforeAll(async () => {
-  ;({ Course } = await import('../models/course.model'))
-  ;({ User } = await import('../models/user.model'))
-  ;({ AssessmentSubmission } = await import('../models/assessmentSubmission.model'))
+  ;({ createSubmission, getSubmissionById } = await import('../repositories/submissions'))
+  ;({ deleteUser } = await import('../repositories/users'))
+  ;({ makeUser, makeCourse } = await import('./fixtures'))
   ;({ getSubmissionsQueue, gradeSubmission, getDashboard } =
     await import('../modules/instructor/instructor.controller'))
   ;({ invokeMiddleware, mockReq } = await import('./testHttp'))
@@ -36,12 +39,14 @@ afterAll(async () => {
   await disconnectTestDb()
 })
 
-function fakeUser(role: 'student' | 'instructor' | 'admin' = 'instructor') {
-  return { _id: new Types.ObjectId(), role }
+// Foreign keys are real now, so instructors/students must be real user rows —
+// a made-up id can no longer be enrolled or recorded as gradedBy.
+async function createUser(role: 'student' | 'instructor' | 'admin' = 'instructor') {
+  return makeUser({ role })
 }
 
-async function createCourseWithAssignment(instructorId: Types.ObjectId, studentId: Types.ObjectId) {
-  return Course.create({
+async function createCourseWithAssignment(instructorId: string, studentId: string) {
+  return makeCourse({
     name: 'Systems Thinking',
     createdBy: instructorId,
     modules: [],
@@ -72,27 +77,27 @@ async function createCourseWithAssignment(instructorId: Types.ObjectId, studentI
 
 describe('instructor submission grading', () => {
   it('lists only submitted/graded assignment submissions in the queue', async () => {
-    const instructor = fakeUser()
-    const student = fakeUser('student')
-    const course = await createCourseWithAssignment(instructor._id, student._id)
+    const instructor = await createUser()
+    const student = await createUser('student')
+    const course = await createCourseWithAssignment(instructor.id, student.id)
     const assignment = course.assessments[0]!
 
-    await AssessmentSubmission.create({
-      course: course._id,
-      courseAssessmentId: assignment._id,
+    await createSubmission({
+      course: course.id,
+      courseAssessmentId: assignment.id,
       kind: 'assignment',
-      student: student._id,
+      student: student.id,
       status: 'in_progress',
       attemptNumber: 1,
       text: 'still writing',
       assessmentTitleSnapshot: assignment.title,
       startedAt: new Date(),
     })
-    const submitted = await AssessmentSubmission.create({
-      course: course._id,
-      courseAssessmentId: assignment._id,
+    const submitted = await createSubmission({
+      course: course.id,
+      courseAssessmentId: assignment.id,
       kind: 'assignment',
-      student: student._id,
+      student: student.id,
       status: 'submitted',
       attemptNumber: 1,
       text: 'final answer',
@@ -103,25 +108,28 @@ describe('instructor submission grading', () => {
 
     const { body } = await invokeMiddleware<Array<{ id: string }>>(
       getSubmissionsQueue,
-      mockReq({ params: { courseId: course._id.toString() }, user: instructor })
+      mockReq({
+        params: { courseId: course.id },
+        user: { _id: instructor.id, role: instructor.role },
+      })
     )
 
     expect(body).toHaveLength(1)
-    expect(body[0]!.id).toBe(submitted._id.toString())
+    expect(body[0]!.id).toBe(submitted.id)
   })
 
   it('grades a submission from rubric scores, deriving score/maxScore/passed', async () => {
-    const instructor = fakeUser()
-    const student = fakeUser('student')
-    const course = await createCourseWithAssignment(instructor._id, student._id)
+    const instructor = await createUser()
+    const student = await createUser('student')
+    const course = await createCourseWithAssignment(instructor.id, student.id)
     const assignment = course.assessments[0]!
     const criteria = assignment.rubric
 
-    const submission = await AssessmentSubmission.create({
-      course: course._id,
-      courseAssessmentId: assignment._id,
+    const submission = await createSubmission({
+      course: course.id,
+      courseAssessmentId: assignment.id,
       kind: 'assignment',
-      student: student._id,
+      student: student.id,
       status: 'submitted',
       attemptNumber: 1,
       text: 'final answer',
@@ -138,12 +146,12 @@ describe('instructor submission grading', () => {
     }>(
       gradeSubmission,
       mockReq({
-        params: { courseId: course._id.toString(), submissionId: submission._id.toString() },
-        user: instructor,
+        params: { courseId: course.id, submissionId: submission.id },
+        user: { _id: instructor.id, role: instructor.role },
         body: {
           rubricScores: [
-            { criterionId: criteria[0]!._id!.toString(), points: 5 },
-            { criterionId: criteria[1]!._id!.toString(), points: 4 },
+            { criterionId: criteria[0]!.id, points: 5 },
+            { criterionId: criteria[1]!.id, points: 4 },
           ],
           feedback: 'Solid work.',
         },
@@ -157,17 +165,17 @@ describe('instructor submission grading', () => {
   })
 
   it('rejects grading from an instructor who does not manage the course', async () => {
-    const owner = fakeUser()
-    const outsider = fakeUser()
-    const student = fakeUser('student')
-    const course = await createCourseWithAssignment(owner._id, student._id)
+    const owner = await createUser()
+    const outsider = await createUser()
+    const student = await createUser('student')
+    const course = await createCourseWithAssignment(owner.id, student.id)
     const assignment = course.assessments[0]!
 
-    const submission = await AssessmentSubmission.create({
-      course: course._id,
-      courseAssessmentId: assignment._id,
+    const submission = await createSubmission({
+      course: course.id,
+      courseAssessmentId: assignment.id,
       kind: 'assignment',
-      student: student._id,
+      student: student.id,
       status: 'submitted',
       attemptNumber: 1,
       assessmentTitleSnapshot: assignment.title,
@@ -178,8 +186,8 @@ describe('instructor submission grading', () => {
     const { next } = await invokeMiddleware(
       gradeSubmission,
       mockReq({
-        params: { courseId: course._id.toString(), submissionId: submission._id.toString() },
-        user: outsider,
+        params: { courseId: course.id, submissionId: submission.id },
+        user: { _id: outsider.id, role: outsider.role },
         body: {},
       })
     )
@@ -187,16 +195,16 @@ describe('instructor submission grading', () => {
   })
 
   it('rejects a direct score override that exceeds the assessment maxScore', async () => {
-    const instructor = fakeUser()
-    const student = fakeUser('student')
-    const course = await createCourseWithAssignment(instructor._id, student._id)
+    const instructor = await createUser()
+    const student = await createUser('student')
+    const course = await createCourseWithAssignment(instructor.id, student.id)
     const assignment = course.assessments[0]! // rubric totals 10 points
 
-    const submission = await AssessmentSubmission.create({
-      course: course._id,
-      courseAssessmentId: assignment._id,
+    const submission = await createSubmission({
+      course: course.id,
+      courseAssessmentId: assignment.id,
       kind: 'assignment',
-      student: student._id,
+      student: student.id,
       status: 'submitted',
       attemptNumber: 1,
       assessmentTitleSnapshot: assignment.title,
@@ -207,27 +215,27 @@ describe('instructor submission grading', () => {
     const { next } = await invokeMiddleware(
       gradeSubmission,
       mockReq({
-        params: { courseId: course._id.toString(), submissionId: submission._id.toString() },
-        user: instructor,
+        params: { courseId: course.id, submissionId: submission.id },
+        user: { _id: instructor.id, role: instructor.role },
         body: { score: 500 },
       })
     )
     expect(next.mock.calls[0]![0]).toMatchObject({ statusCode: 400 })
-    expect((await AssessmentSubmission.findById(submission._id))!.status).toBe('submitted')
+    expect((await getSubmissionById(submission.id))!.status).toBe('submitted')
   })
 
   it('rejects a rubric entry that exceeds its own criterion maximum', async () => {
-    const instructor = fakeUser()
-    const student = fakeUser('student')
-    const course = await createCourseWithAssignment(instructor._id, student._id)
+    const instructor = await createUser()
+    const student = await createUser('student')
+    const course = await createCourseWithAssignment(instructor.id, student.id)
     const assignment = course.assessments[0]!
     const criteria = assignment.rubric // Clarity: 6, Depth: 4
 
-    const submission = await AssessmentSubmission.create({
-      course: course._id,
-      courseAssessmentId: assignment._id,
+    const submission = await createSubmission({
+      course: course.id,
+      courseAssessmentId: assignment.id,
       kind: 'assignment',
-      student: student._id,
+      student: student.id,
       status: 'submitted',
       attemptNumber: 1,
       assessmentTitleSnapshot: assignment.title,
@@ -238,12 +246,12 @@ describe('instructor submission grading', () => {
     const { next } = await invokeMiddleware(
       gradeSubmission,
       mockReq({
-        params: { courseId: course._id.toString(), submissionId: submission._id.toString() },
-        user: instructor,
+        params: { courseId: course.id, submissionId: submission.id },
+        user: { _id: instructor.id, role: instructor.role },
         body: {
           rubricScores: [
-            { criterionId: criteria[0]!._id!.toString(), points: 60 },
-            { criterionId: criteria[1]!._id!.toString(), points: 4 },
+            { criterionId: criteria[0]!.id, points: 60 },
+            { criterionId: criteria[1]!.id, points: 4 },
           ],
         },
       })
@@ -254,37 +262,33 @@ describe('instructor submission grading', () => {
 
 describe('getDashboard', () => {
   it('omits (rather than crashes on) an enrolled student whose account was since deleted', async () => {
-    const instructor = fakeUser()
-    const activeStudent = await User.create({
-      username: `active-${new Types.ObjectId().toString()}`,
-      name: 'Active Student',
-      email: `active-${new Types.ObjectId().toString()}@example.com`,
-      password: 'correct horse battery staple',
-      mobile: '555-010-1234',
-      role: 'student',
-    })
-    const deletedStudentId = new Types.ObjectId()
+    const instructor = await createUser()
+    const activeStudent = await makeUser({ name: 'Active Student', role: 'student' })
+    const deletedStudent = await makeUser({ name: 'Deleted Student', role: 'student' })
 
-    const course = await Course.create({
+    const course = await makeCourse({
       name: 'Systems Thinking',
-      createdBy: instructor._id,
+      createdBy: instructor.id,
       modules: [],
       enrollments: [
-        { user: instructor._id, enrolledAs: 'instructor', completedItems: [] },
-        // Simulates auth.controller.ts#deleteMe having removed the User document — the
-        // enrollment itself is cleaned up on deletion now, but a dashboard read must still be
-        // resilient to any other path that could leave a stale reference (defense in depth).
-        { user: deletedStudentId, enrolledAs: 'student', completedItems: [] },
-        { user: activeStudent._id, enrolledAs: 'student', completedItems: [] },
+        { user: instructor.id, enrolledAs: 'instructor', completedItems: [] },
+        { user: deletedStudent.id, enrolledAs: 'student', completedItems: [] },
+        { user: activeStudent.id, enrolledAs: 'student', completedItems: [] },
       ],
     })
 
+    // Simulates auth.controller.ts#deleteMe removing the user row. Under
+    // Postgres the enrollment's foreign key cascades with it (the stale
+    // reference the Mongo version had to tolerate cannot be stored), so the
+    // dashboard must simply omit that student rather than crash.
+    await deleteUser(deletedStudent.id)
+
     const { body } = await invokeMiddleware<{ students: Array<{ id: string }> }>(
       getDashboard,
-      mockReq({ user: instructor })
+      mockReq({ user: { _id: instructor.id, role: instructor.role } })
     )
 
-    expect(body.students.map((s) => s.id)).toEqual([activeStudent._id.toString()])
+    expect(body.students.map((s) => s.id)).toEqual([activeStudent.id])
     void course
   })
 })

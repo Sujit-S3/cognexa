@@ -8,7 +8,7 @@ full-stack platform.
 
 [![CI](https://github.com/Sujit-S3/cognexa/actions/workflows/ci.yml/badge.svg)](https://github.com/Sujit-S3/cognexa/actions/workflows/ci.yml)
 ![TypeScript](https://img.shields.io/badge/TypeScript-React%2019%20%2B%20Express-blue)
-![Tests](https://img.shields.io/badge/tests-270%20passing-brightgreen)
+![Tests](https://img.shields.io/badge/tests-273%20passing-brightgreen)
 
 I'm **SURYA SUJIT S**, a Computer Science & Systems Engineering student and
 full-stack & AI developer. Cognexa is my flagship education platform: instructors
@@ -61,7 +61,7 @@ directory is a legacy migration reference only — do not run or deploy it.
 ```mermaid
 graph TD
     Client[Client Browser (Vite/React)] -->|REST| API[Node.js / Express API]
-    API --> DB[(MongoDB Replica Set)]
+    API --> DB[(PostgreSQL — Neon)]
     API --> Redis[(Redis rate limiting)]
     API --> AIProvider[AI Model Provider]
     API --> CDN[Cloudinary CDN]
@@ -71,14 +71,15 @@ graph TD
 | -------- | --------------------------------------------------------------------- |
 | Frontend | React 19, Vite, TypeScript, React Router, TanStack Query, Zustand     |
 | Backend  | Node.js, Express, TypeScript, Zod, Pino                               |
-| Database | MongoDB (Mongoose), checksum-protected additive migrations            |
+| Database | PostgreSQL (Drizzle ORM), checksum-protected SQL migrations           |
 | Tooling  | Turborepo, pnpm workspaces, Docker, Kubernetes overlays               |
 | Security | Helmet, `HttpOnly` cookies, bcrypt, gitleaks + CodeQL in CI           |
 
 ## Quality, verified
 
-- **270 automated tests passing** — 224 API unit/integration tests (against a
-  disposable MongoDB) and 46 web tests, plus a Playwright E2E suite covering
+- **273 automated tests passing** — 227 API unit/integration tests (against a
+  disposable PostgreSQL, migrated from empty through the committed SQL) and
+  46 web tests, plus a Playwright E2E suite covering
   learner, instructor, admin, and organization journeys in CI.
 - Lint, typecheck, production build, Prettier, and infrastructure validation
   all pass through one gate: `pnpm quality`.
@@ -100,14 +101,15 @@ cp web/.env.example web/.env
 ```
 
 Set `SECRET_KEY` in `Server/.env` to a random string of at least 32 characters
-and point `MONGODB_ATLAS_URI` at your MongoDB. Then:
+and point `DATABASE_URL` at a local PostgreSQL (the Compose file below provides
+one). Run `pnpm db:migrate` once to create the schema. Then:
 
 ```bash
 pnpm dev        # web on http://localhost:5173, API on http://localhost:4000
 pnpm quality    # format, infra validation, lint, typecheck, tests, build
 ```
 
-Or with Docker Compose (MongoDB + Redis included):
+Or with Docker Compose (PostgreSQL + Redis included; the API migrates on startup):
 
 ```bash
 SECRET_KEY="your-32-character-secret" docker compose up --build
@@ -122,14 +124,20 @@ pilot image (`docker/hosted.Dockerfile`) that serves the built React app and
 the versioned API from one origin, preserving the host-only `HttpOnly`
 SameSite=Lax refresh cookie.
 
-For a free hosted pilot (e.g. Render Free): use a dedicated empty MongoDB
-replica database with a scoped account, isolated TLS Redis, a verified SMTP
-sender (STARTTLS on port 2525; common SMTP ports are blocked there), and
-dedicated Cloudinary credentials. Set `CLIENT_URL` and `CORS_ALLOWED_ORIGINS`
+For a free hosted pilot (e.g. Render Free): create a free
+[Neon](https://neon.tech) project for PostgreSQL, use an isolated TLS Redis, a
+verified SMTP sender (STARTTLS on port 2525; common SMTP ports are blocked
+there), and dedicated Cloudinary credentials. In Neon, copy the **pooled**
+connection string (host contains `-pooler`) as `DATABASE_URL` and the
+**direct** connection string as `DATABASE_DIRECT_URL` (migrations only), keeping
+`sslmode=require` on both — staging/production refuse to boot without TLS. The
+hosted image runs migrations on startup against the direct URL, then serves
+traffic through the pooler. Set `CLIENT_URL` and `CORS_ALLOWED_ORIGINS`
 to the exact assigned HTTPS origin, leave `COOKIE_DOMAIN` unset, generate
-separate strong `SECRET_KEY` and `METRICS_AUTH_TOKEN` values, set `REDIS_URL`
-and `MONGODB_ATLAS_URI`, and enter the SMTP/Cloudinary groups from
-`Server/.env.example` only in the provider's private environment dashboard.
+separate strong `SECRET_KEY` and `METRICS_AUTH_TOKEN` values, set `REDIS_URL`,
+and enter the database, SMTP, and Cloudinary values from
+`Server/.env.example` only in the provider's private environment dashboard —
+never in git or chat.
 Keep `REDIS_REQUIRED=true` and `COOKIE_SECURE=true`. Enable `ai_tutor` only
 with a genuine AI gateway URL and key; otherwise leave `FEATURE_FLAGS` empty.
 Deploy a single instance, probe `/health/ready`, then exercise login, reload,

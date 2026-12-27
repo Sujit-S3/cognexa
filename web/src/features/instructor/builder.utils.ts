@@ -1,9 +1,9 @@
 import type { CourseLessonView, CourseModuleView } from '../../services/api'
 
-export function createObjectId(): string {
-  const bytes = new Uint8Array(12)
-  crypto.getRandomValues(bytes)
-  return Array.from(bytes, (byte) => byte.toString(16).padStart(2, '0')).join('')
+// Temporary client-side id for a not-yet-saved module/lesson/question. The server
+// mints the real UUID on workspace save and remaps references to it.
+export function createTempId(): string {
+  return crypto.randomUUID()
 }
 
 export function normalizeCurriculum(modules: CourseModuleView[]): CourseModuleView[] {
@@ -43,7 +43,7 @@ export function moveLesson(
 
 export function createLesson(type: CourseLessonView['type'] = 'video'): CourseLessonView {
   return {
-    _id: createObjectId(),
+    _id: createTempId(),
     title: 'Untitled lesson',
     type,
     order: 0,

@@ -7,14 +7,18 @@ export default defineConfig({
     env: {
       NODE_ENV: 'test',
       APP_ENV: 'test',
-      MONGODB_ATLAS_URI: 'mongodb://127.0.0.1:27019/cognexa-test',
+      DATABASE_URL: 'postgres://postgres:postgres@127.0.0.1:54329/cognexa_test',
       SECRET_KEY: 'test-secret-key-that-is-at-least-32-characters-long',
     },
+    // Embedded PGlite instances are memory-heavy; cap workers so parallel
+    // files cannot OOM small CI/dev machines. CI's real Postgres is lighter
+    // per file but the cap costs little there.
+    maxWorkers: 2,
     clearMocks: true,
     restoreMocks: true,
-    // CI uses a disposable replica set; local tests share one mongod (see globalSetup.ts).
+    // CI uses a disposable Postgres service; local tests use embedded PGlite (see globalSetup.ts).
     globalSetup: ['./src/__tests__/globalSetup.ts'],
-    // mongodb-memory-server may download a mongod binary on first use locally.
+    // First PGlite boot in a worker compiles the embedded Postgres WASM.
     hookTimeout: 60_000,
     coverage: {
       provider: 'v8',

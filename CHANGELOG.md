@@ -17,12 +17,23 @@ All notable changes to Cognexa are documented here. Versions follow Semantic Ver
 - Learner assignment submission with file attachments, drafts, and an instructor rubric-based grading queue.
 - Automatic, idempotent certificate issuance on course completion, with on-demand PDF download and public verification by code.
 - In-app notification center (quiz graded, assignment graded, certificate issued) with unread count and mark-read.
-- Memory-server-backed integration test harness shared across new authenticated, DB-backed controller tests.
+- Disposable-PostgreSQL integration test harness (embedded PGlite locally, real Postgres in CI) shared across authenticated, DB-backed controller tests.
 - Correct-answer/explanation reveal on a graded quiz submission, once the attempt is over.
-- Administration console: a global-admin-only user directory (search, activate/deactivate, role change with self-lockout guards) and a platform audit log, backed by a shared insert-only `AuditLog` model.
+- Administration console: a global-admin-only user directory (search, activate/deactivate, role change with self-lockout guards) and a platform audit log, backed by a shared insert-only audit log.
 - Organization tenancy: organizations with owner/admin/member roles, email invitations (hashed, time-limited, expired-at-read-time rather than TTL-deleted), assign-learning onto existing published courses, per-member progress reporting, and an organization-scoped audit log.
 
 ### Changed
+
+- **Database migrated from MongoDB/Mongoose to PostgreSQL (Neon-ready) with
+  Drizzle ORM.** 18 relational tables with foreign keys, unique/partial
+  indexes, and UUID primary keys; committed SQL migrations applied by a
+  checksummed runner; API response shapes unchanged. `DATABASE_URL` is the
+  Neon pooled string, `DATABASE_DIRECT_URL` the direct string for migrations,
+  TLS required in staging/production. See ADR 0002.
+- Removed the legacy JavaScript API (`Server/` outside `Server/src/`),
+  quarantined dead Mongoose models, and the `mongoose`/`mongodb-memory-server`
+  dependencies. Docker Compose, Kubernetes manifests, CI, backup scripts, and
+  observability rules now target PostgreSQL.
 
 - Removed legacy committed `.env` files from the repository tree and hardened
   `.gitignore` so environment files can never be tracked again (examples stay).

@@ -1,14 +1,16 @@
 import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest'
-import { Types } from 'mongoose'
+import { randomUUID } from 'node:crypto'
 
 // assessments.controller.ts now calls achievement.service.ts (evaluateCourseCompletion), which
 // logs through config/logger.ts -> config/env.ts — env vars must exist before that first import.
-process.env.MONGODB_ATLAS_URI ??= 'mongodb://localhost:27017/cognexa-test'
+process.env.DATABASE_URL ??= 'postgres://postgres:postgres@127.0.0.1:54329/cognexa_test'
 process.env.SECRET_KEY ??= 'test-secret-key-that-is-at-least-32-characters-long'
 process.env.NODE_ENV = 'test'
 
-let Course: typeof import('../models/course.model').Course
-let AssessmentSubmission: typeof import('../models/assessmentSubmission.model').AssessmentSubmission
+let findInProgressAttempt: typeof import('../repositories/submissions').findInProgressAttempt
+let listAchievementsForUser: typeof import('../repositories/misc').listAchievementsForUser
+let makeUser: typeof import('./fixtures').makeUser
+let makeCourse: typeof import('./fixtures').makeCourse
 let assessments: typeof import('../modules/assessments/assessments.controller')
 let invokeMiddleware: typeof import('./testHttp').invokeMiddleware
 let mockReq: typeof import('./testHttp').mockReq
@@ -17,8 +19,9 @@ let disconnectTestDb: typeof import('./testDb').disconnectTestDb
 let clearTestDb: typeof import('./testDb').clearTestDb
 
 beforeAll(async () => {
-  ;({ Course } = await import('../models/course.model'))
-  ;({ AssessmentSubmission } = await import('../models/assessmentSubmission.model'))
+  ;({ findInProgressAttempt } = await import('../repositories/submissions'))
+  ;({ listAchievementsForUser } = await import('../repositories/misc'))
+  ;({ makeUser, makeCourse } = await import('./fixtures'))
   assessments = await import('../modules/assessments/assessments.controller')
   ;({ invokeMiddleware, mockReq } = await import('./testHttp'))
   ;({ connectTestDb, disconnectTestDb, clearTestDb } = await import('./testDb'))
@@ -33,8 +36,11 @@ afterAll(async () => {
   await disconnectTestDb()
 })
 
-function fakeUser(role: 'student' | 'instructor' | 'admin' = 'student') {
-  return { _id: new Types.ObjectId(), role }
+// Enrollments/submissions carry real foreign keys now, so the user has to be
+// a real row; only the {_id, role} shape the controller reads is faked.
+async function createUser(role: 'student' | 'instructor' | 'admin' = 'student') {
+  const user = await makeUser({ role })
+  return { _id: user._id, role: user.role }
 }
 
 interface SubmissionBody {
@@ -50,10 +56,10 @@ interface SubmissionBody {
   answerKey?: Array<{ questionId: string; correctAnswers: string[]; explanation?: string }>
 }
 
-async function createCourseWithAssessments(studentId: Types.ObjectId) {
-  return Course.create({
+async function createCourseWithAssessments(studentId: string) {
+  return makeCourse({
     name: 'Systems Thinking',
-    createdBy: new Types.ObjectId(),
+    createdBy: randomUUID(),
     modules: [],
     assessments: [
       {
@@ -120,7 +126,7 @@ async function createCourseWithAssessments(studentId: Types.ObjectId) {
 
 describe('quiz attempt lifecycle', () => {
   it('starts an attempt, freezes questions without leaking the answer key', async () => {
-    const student = fakeUser()
+    const student = await createUser()
     const course = await createCourseWithAssessments(student._id)
     const quiz = course.assessments[0]!
 
@@ -141,7 +147,7 @@ describe('quiz attempt lifecycle', () => {
   })
 
   it('returns the same in-progress attempt on a second start call instead of creating a duplicate', async () => {
-    const student = fakeUser()
+    const student = await createUser()
     const course = await createCourseWithAssessments(student._id)
     const quiz = course.assessments[0]!
     const req = () =>
@@ -150,15 +156,23 @@ describe('quiz attempt lifecycle', () => {
         user: student,
       })
 
-    await invokeMiddleware(assessments.startAttempt, req())
-    await invokeMiddleware(assessments.startAttempt, req())
+    const { body: first } = await invokeMiddleware<SubmissionBody>(assessments.startAttempt, req())
+    const { body: second } = await invokeMiddleware<SubmissionBody>(assessments.startAttempt, req())
 
-    const count = await AssessmentSubmission.countDocuments({ course: course._id, student: student._id })
-    expect(count).toBe(1)
+    // No repository count exists for all attempts; the second start returning
+    // the very same attempt — and it being the stored in-progress one — is the
+    // equivalent proof that no duplicate was created.
+    expect(second.id).toBe(first.id)
+    const inProgress = await findInProgressAttempt({
+      course: course._id,
+      courseAssessmentId: quiz._id,
+      student: student._id,
+    })
+    expect(inProgress!.id).toBe(first.id)
   })
 
   it('auto-grades a submitted quiz correctly and records per-question results', async () => {
-    const student = fakeUser()
+    const student = await createUser()
     const course = await createCourseWithAssessments(student._id)
     const quiz = course.assessments[0]!
 
@@ -194,11 +208,10 @@ describe('quiz attempt lifecycle', () => {
   })
 
   it('issues a certificate once passing this quiz finishes the course (no other requirements)', async () => {
-    const { Achievement } = await import('../models/achievement.model')
-    const student = fakeUser()
-    const course = await Course.create({
+    const student = await createUser()
+    const course = await makeCourse({
       name: 'Quiz-only course',
-      createdBy: new Types.ObjectId(),
+      createdBy: randomUUID(),
       modules: [],
       assessments: [
         {
@@ -237,11 +250,17 @@ describe('quiz attempt lifecycle', () => {
       })
     )
 
-    expect(await Achievement.countDocuments({ course: course._id, user: student._id })).toBe(1)
+    const achievements = (await listAchievementsForUser(student._id)).filter(
+      (achievement) =>
+        typeof achievement.course === 'object' &&
+        achievement.course !== null &&
+        achievement.course.id === course._id
+    )
+    expect(achievements).toHaveLength(1)
   })
 
   it('grades a wrong answer as incorrect and reflects it in the pass/fail outcome', async () => {
-    const student = fakeUser()
+    const student = await createUser()
     const course = await createCourseWithAssessments(student._id)
     const quiz = course.assessments[0]!
 
@@ -268,7 +287,7 @@ describe('quiz attempt lifecycle', () => {
   })
 
   it('reveals the answer key with explanations once a quiz submission is graded', async () => {
-    const student = fakeUser()
+    const student = await createUser()
     const course = await createCourseWithAssessments(student._id)
     const quiz = course.assessments[0]!
 
@@ -307,7 +326,7 @@ describe('quiz attempt lifecycle', () => {
   })
 
   it('does not include an answer key while a quiz attempt is still in progress', async () => {
-    const student = fakeUser()
+    const student = await createUser()
     const course = await createCourseWithAssessments(student._id)
     const quiz = course.assessments[0]!
 
@@ -327,7 +346,7 @@ describe('quiz attempt lifecycle', () => {
   })
 
   it('rejects starting an attempt once the submission limit is used up', async () => {
-    const student = fakeUser()
+    const student = await createUser()
     const course = await createCourseWithAssessments(student._id)
     const quiz = course.assessments[0]! // submissionLimit: 2
 
@@ -356,7 +375,7 @@ describe('quiz attempt lifecycle', () => {
   })
 
   it('hides a draft (unpublished) assessment from learners', async () => {
-    const student = fakeUser()
+    const student = await createUser()
     const course = await createCourseWithAssessments(student._id)
     const draftQuiz = course.assessments[2]!
 
@@ -371,8 +390,8 @@ describe('quiz attempt lifecycle', () => {
   })
 
   it("prevents a learner from accessing another learner's submission", async () => {
-    const owner = fakeUser()
-    const intruder = fakeUser()
+    const owner = await createUser()
+    const intruder = await createUser()
     const course = await createCourseWithAssessments(owner._id)
     const quiz = course.assessments[0]!
 
@@ -391,7 +410,7 @@ describe('quiz attempt lifecycle', () => {
 
 describe('assignment submission lifecycle', () => {
   it('saves a draft, submits without auto-grading, and stays gradable by an instructor', async () => {
-    const student = fakeUser()
+    const student = await createUser()
     const course = await createCourseWithAssessments(student._id)
     const assignment = course.assessments[1]!
 
@@ -415,11 +434,12 @@ describe('assignment submission lifecycle', () => {
     )
     expect(submitted.status).toBe('submitted')
     expect(submitted.text).toBe('Final text')
-    expect(submitted.score).toBeUndefined()
+    // Ungraded score is SQL NULL now, surfaced as null (was absent/undefined in Mongo).
+    expect(submitted.score).toBeNull()
   })
 
   it('rejects further edits to a submission that has already been submitted', async () => {
-    const student = fakeUser()
+    const student = await createUser()
     const course = await createCourseWithAssessments(student._id)
     const assignment = course.assessments[1]!
 

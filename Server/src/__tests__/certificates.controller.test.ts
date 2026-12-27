@@ -1,15 +1,18 @@
 import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest'
-import { Types } from 'mongoose'
+import { randomUUID } from 'node:crypto'
 
-// user.model.ts imports config/env.ts directly — env vars must exist before that first import,
-// so set them and defer the imports under test (Pattern B).
-process.env.MONGODB_ATLAS_URI ??= 'mongodb://localhost:27017/cognexa-test'
+// The controller imports config/env.ts transitively — env vars must exist before that first
+// import, so set them and defer the imports under test (Pattern B).
+process.env.DATABASE_URL ??= 'postgres://postgres:postgres@127.0.0.1:54329/cognexa_test'
 process.env.SECRET_KEY ??= 'test-secret-key-that-is-at-least-32-characters-long'
 process.env.NODE_ENV = 'test'
 
-let User: typeof import('../models/user.model').User
-let Course: typeof import('../models/course.model').Course
-let Achievement: typeof import('../models/achievement.model').Achievement
+let deleteCourseRecord: typeof import('../repositories/courses').deleteCourse
+let createAchievementRecord: typeof import('../repositories/misc').createAchievement
+let deleteUser: typeof import('../repositories/users').deleteUser
+let updateUser: typeof import('../repositories/users').updateUser
+let makeUser: typeof import('./fixtures').makeUser
+let makeCourse: typeof import('./fixtures').makeCourse
 let certificates: typeof import('../modules/certificates/certificates.controller')
 let invokeMiddleware: typeof import('./testHttp').invokeMiddleware
 let mockReq: typeof import('./testHttp').mockReq
@@ -18,9 +21,10 @@ let disconnectTestDb: typeof import('./testDb').disconnectTestDb
 let clearTestDb: typeof import('./testDb').clearTestDb
 
 beforeAll(async () => {
-  ;({ User } = await import('../models/user.model'))
-  ;({ Course } = await import('../models/course.model'))
-  ;({ Achievement } = await import('../models/achievement.model'))
+  ;({ deleteCourse: deleteCourseRecord } = await import('../repositories/courses'))
+  ;({ createAchievement: createAchievementRecord } = await import('../repositories/misc'))
+  ;({ deleteUser, updateUser } = await import('../repositories/users'))
+  ;({ makeUser, makeCourse } = await import('./fixtures'))
   certificates = await import('../modules/certificates/certificates.controller')
   ;({ invokeMiddleware, mockReq } = await import('./testHttp'))
   ;({ connectTestDb, disconnectTestDb, clearTestDb } = await import('./testDb'))
@@ -36,23 +40,15 @@ afterAll(async () => {
 })
 
 async function createLearner() {
-  const suffix = new Types.ObjectId().toString()
-  return User.create({
-    username: `learner-${suffix}`,
-    name: 'Nora Learner',
-    email: `learner-${suffix}@example.com`,
-    password: 'correct horse battery staple',
-    mobile: '555-010-1234',
-    role: 'student',
-  })
+  return makeUser({ name: 'Nora Learner', role: 'student' })
 }
 
 async function createCourse() {
-  return Course.create({ name: 'Systems Thinking', createdBy: new Types.ObjectId(), status: 'published' })
+  return makeCourse({ name: 'Systems Thinking', createdBy: randomUUID(), status: 'published' })
 }
 
-async function createAchievement(userId: Types.ObjectId, courseId: Types.ObjectId) {
-  return Achievement.create({
+async function createAchievement(userId: string, courseId: string) {
+  return createAchievementRecord({
     user: userId,
     course: courseId,
     score: '95%',
@@ -60,6 +56,15 @@ async function createAchievement(userId: Types.ObjectId, courseId: Types.ObjectI
     finishedAt: new Date('2026-01-01'),
     certificate: 'CGX-TEST-000001',
   })
+}
+
+// Foreign keys are SET NULL on delete, so a "deleted learner" certificate is
+// a real learner removed after the certificate was issued.
+async function createAchievementForDeletedLearner(courseId: string) {
+  const deletedLearner = await createLearner()
+  const achievement = await createAchievement(deletedLearner._id, courseId)
+  await deleteUser(deletedLearner._id)
+  return achievement
 }
 
 describe('verifyCertificate', () => {
@@ -86,7 +91,7 @@ describe('verifyCertificate', () => {
 
   it('falls back to a placeholder name instead of crashing when the learner account was deleted', async () => {
     const course = await createCourse()
-    await createAchievement(new Types.ObjectId(), course._id)
+    await createAchievementForDeletedLearner(course._id)
 
     const { body } = await invokeMiddleware<{ valid: boolean; learnerName: string }>(
       certificates.verifyCertificate,
@@ -98,7 +103,9 @@ describe('verifyCertificate', () => {
 
   it('falls back to a placeholder name instead of crashing when the course was deleted', async () => {
     const learner = await createLearner()
-    await createAchievement(learner._id, new Types.ObjectId())
+    const deletedCourse = await createCourse()
+    await createAchievement(learner._id, deletedCourse._id)
+    await deleteCourseRecord(deletedCourse.id)
 
     const { body } = await invokeMiddleware<{ valid: boolean; courseName: string }>(
       certificates.verifyCertificate,
@@ -143,10 +150,9 @@ describe('downloadCertificatePdf', () => {
 
   it('lets an admin download even when the owning learner account was since deleted', async () => {
     const admin = await createLearner()
-    admin.role = 'admin'
-    await admin.save()
+    await updateUser(admin._id, { role: 'admin' })
     const course = await createCourse()
-    const achievement = await createAchievement(new Types.ObjectId(), course._id)
+    const achievement = await createAchievementForDeletedLearner(course._id)
 
     const { res } = await invokeMiddleware(
       certificates.downloadCertificatePdf,
@@ -161,7 +167,7 @@ describe('downloadCertificatePdf', () => {
   it('rejects a non-admin, non-owner when the owning learner account was since deleted', async () => {
     const intruder = await createLearner()
     const course = await createCourse()
-    const achievement = await createAchievement(new Types.ObjectId(), course._id)
+    const achievement = await createAchievementForDeletedLearner(course._id)
 
     const { next } = await invokeMiddleware(
       certificates.downloadCertificatePdf,

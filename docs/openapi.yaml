@@ -745,7 +745,11 @@ paths:
               additionalProperties: false
               required: [courseId, purpose, resourceType, originalName]
               properties:
-                courseId: { type: string, pattern: '^[a-fA-F0-9]{24}$' }
+                courseId:
+                  {
+                    type: string,
+                    pattern: '^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$',
+                  }
                 purpose:
                   type: string
                   enum: [thumbnail, banner, lesson-video, lesson-file, assignment-file]
@@ -817,27 +821,47 @@ components:
       name: courseId
       in: path
       required: true
-      schema: { type: string, pattern: '^[a-fA-F0-9]{24}$' }
+      schema:
+        {
+          type: string,
+          pattern: '^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$',
+        }
     ModuleId:
       name: moduleId
       in: path
       required: true
-      schema: { type: string, pattern: '^[a-fA-F0-9]{24}$' }
+      schema:
+        {
+          type: string,
+          pattern: '^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$',
+        }
     ModuleItemId:
       name: moduleItemId
       in: path
       required: true
-      schema: { type: string, pattern: '^[a-fA-F0-9]{24}$' }
+      schema:
+        {
+          type: string,
+          pattern: '^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$',
+        }
     CommentId:
       name: commentId
       in: path
       required: true
-      schema: { type: string, pattern: '^[a-fA-F0-9]{24}$' }
+      schema:
+        {
+          type: string,
+          pattern: '^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$',
+        }
     SessionId:
       name: sessionId
       in: path
       required: true
-      schema: { type: string, pattern: '^[a-fA-F0-9]{24}$' }
+      schema:
+        {
+          type: string,
+          pattern: '^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$',
+        }
 
   responses:
     AuthSuccess:
@@ -952,16 +976,27 @@ components:
       type: object
       additionalProperties: false
       properties:
-        userId: { type: string, pattern: '^[a-fA-F0-9]{24}$' }
+        userId:
+          {
+            type: string,
+            pattern: '^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$',
+          }
 
     Enrollment:
       type: object
       required: [id, user, enrolledAs, createdAt]
       properties:
-        id: { type: string, pattern: '^[a-fA-F0-9]{24}$' }
+        id:
+          {
+            type: string,
+            pattern: '^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$',
+          }
         user:
           oneOf:
-            - { type: string, pattern: '^[a-fA-F0-9]{24}$' }
+            - {
+                type: string,
+                pattern: '^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$',
+              }
             - { $ref: '#/components/schemas/User' }
         enrolledAs: { type: string, enum: [student, instructor, admin] }
         createdAt: { type: string, format: date-time }
@@ -971,7 +1006,11 @@ components:
       additionalProperties: false
       required: [enrollmentId, enrolledAs]
       properties:
-        enrollmentId: { type: string, pattern: '^[a-fA-F0-9]{24}$' }
+        enrollmentId:
+          {
+            type: string,
+            pattern: '^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$',
+          }
         enrolledAs: { type: string, enum: [student, instructor, admin] }
 
     ModuleUpdate:
@@ -1020,11 +1059,19 @@ components:
       type: object
       required: [id, user, comment, createdAt, updatedAt]
       properties:
-        id: { type: string, pattern: '^[a-fA-F0-9]{24}$' }
+        id:
+          {
+            type: string,
+            pattern: '^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$',
+          }
         user:
           type: object
           properties:
-            id: { type: string, pattern: '^[a-fA-F0-9]{24}$' }
+            id:
+              {
+                type: string,
+                pattern: '^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$',
+              }
             name: { type: string }
             username: { type: string }
             photo: { type: string, format: uri }
@@ -1035,9 +1082,21 @@ components:
     LectureCommentCollection:
       type: object
       properties:
-        id: { type: string, pattern: '^[a-fA-F0-9]{24}$' }
-        courseId: { type: string, pattern: '^[a-fA-F0-9]{24}$' }
-        moduleItemId: { type: string, pattern: '^[a-fA-F0-9]{24}$' }
+        id:
+          {
+            type: string,
+            pattern: '^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$',
+          }
+        courseId:
+          {
+            type: string,
+            pattern: '^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$',
+          }
+        moduleItemId:
+          {
+            type: string,
+            pattern: '^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$',
+          }
         comments:
           type: array
           items: { $ref: '#/components/schemas/LectureComment' }

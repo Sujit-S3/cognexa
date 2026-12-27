@@ -10,7 +10,7 @@ import { Badge, Button, GlassCard } from '../../design'
 import { isSafeContentUrl } from '../../lib/safeUrl'
 import { UploadField } from './UploadField'
 import { RichTextEditor } from './RichTextEditor'
-import { createObjectId } from './builder.utils'
+import { createTempId } from './builder.utils'
 import styles from './InstructorWorkspace.module.css'
 
 interface AssessmentBuilderProps {
@@ -28,7 +28,7 @@ const questionTypes: Array<{ value: BuilderQuestionType; label: string }> = [
 
 function createAssessment(kind: CourseAssessmentView['kind'], order: number): CourseAssessmentView {
   return {
-    _id: createObjectId(),
+    _id: createTempId(),
     kind,
     title: kind === 'quiz' ? 'Untitled quiz' : 'Untitled assignment',
     instructions: '',
@@ -46,7 +46,7 @@ function createAssessment(kind: CourseAssessmentView['kind'], order: number): Co
 
 function createQuestion(type: BuilderQuestionType): BuilderQuestionView {
   return {
-    _id: createObjectId(),
+    _id: createTempId(),
     prompt: '',
     type,
     options:
@@ -310,7 +310,7 @@ export function AssessmentBuilder({ course, courseId, onChange }: AssessmentBuil
                               const questions = [...assessment.questions]
                               questions.splice(questionIndex + 1, 0, {
                                 ...question,
-                                _id: createObjectId(),
+                                _id: createTempId(),
                                 id: undefined,
                               })
                               updateAssessment({ questions })
@@ -538,7 +538,7 @@ export function AssessmentBuilder({ course, courseId, onChange }: AssessmentBuil
                       updateAssessment({
                         rubric: [
                           ...assessment.rubric,
-                          { _id: createObjectId(), title: 'New criterion', description: '', points: 10 },
+                          { _id: createTempId(), title: 'New criterion', description: '', points: 10 },
                         ],
                       })
                     }

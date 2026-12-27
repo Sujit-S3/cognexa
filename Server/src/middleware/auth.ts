@@ -1,7 +1,7 @@
 import jwt from 'jsonwebtoken'
 import { NextFunction, Request, Response } from 'express'
 import { env } from '../config/env'
-import { User } from '../models/user.model'
+import { findActiveUserForToken } from '../repositories/users'
 import { asyncHandler } from './asyncHandler'
 
 interface AccessTokenPayload {
@@ -23,9 +23,7 @@ async function resolveUser(token: string) {
   const userId = decoded.sub ?? decoded._id
   if (!userId || (decoded.type && decoded.type !== 'access')) return null
 
-  const user = await User.findOne({ _id: userId, invalidatedTokens: { $ne: token }, isActive: true }).select(
-    '+passwordChangedAt'
-  )
+  const user = await findActiveUserForToken(userId, token)
   const changedAfterIssue = passwordChangedAfterIssue(user?.passwordChangedAt, decoded.iat)
   return !user || changedAfterIssue ? null : user
 }

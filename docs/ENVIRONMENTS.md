@@ -10,7 +10,7 @@ The examples in `config/environments/` document names only. They are not deploya
 
 Every API process requires:
 
-- `MONGODB_ATLAS_URI`, scoped to the environment database.
+- `DATABASE_URL` (pooled, `sslmode=require` outside local dev) and `DATABASE_DIRECT_URL` (direct, migrations only), scoped to the environment database.
 - `SECRET_KEY`, at least 32 random characters and independently rotated per environment.
 - `CLIENT_URL` and `CORS_ALLOWED_ORIGINS`, using exact origins.
 - `APP_VERSION` and `COMMIT_SHA`, injected from the immutable release.

@@ -8,7 +8,7 @@ Recommended initial topology:
 
 - Web: immutable static assets behind a CDN/WAF on `app.cognexa.app`.
 - API: two or more stateless replicas on `api.cognexa.app` in one highly available region.
-- Data: managed MongoDB replica set with point-in-time recovery.
+- Data: managed PostgreSQL with point-in-time recovery (Neon free tier for the pilot).
 - Files/video: private object storage plus a managed streaming provider/CDN.
 - Jobs/limits: managed Redis and durable workers when those modules ship.
 - Secrets: cloud secret manager injected at runtime.
@@ -19,7 +19,7 @@ Keep web and API under the same registrable site so `SameSite=Lax` refresh cooki
 
 CI builds from `pnpm-lock.yaml` with Node 22 and publishes immutable image digests. The frontend API URL is a build argument; all credentials are server runtime values.
 
-Required API values: `MONGODB_ATLAS_URI`, a random `SECRET_KEY` of at least 32 characters, exact `CORS_ALLOWED_ORIGINS`, and correct public `CLIENT_URL`. Deployed environments also require Redis, a metrics bearer token, immutable commit metadata, SMTP, Cloudinary, and a real AI gateway when `ai_tutor` is enabled. See `Server/.env.example`.
+Required API values: `DATABASE_URL` (Neon pooled connection string, `sslmode=require`), `DATABASE_DIRECT_URL` (Neon direct string, migrations only), a random `SECRET_KEY` of at least 32 characters, exact `CORS_ALLOWED_ORIGINS`, and correct public `CLIENT_URL`. Deployed environments also require Redis, a metrics bearer token, immutable commit metadata, SMTP, Cloudinary, and a real AI gateway when `ai_tutor` is enabled. See `Server/.env.example`.
 
 Never place a secret in a variable prefixed `VITE_`; Vite embeds those values in public browser assets.
 
@@ -41,7 +41,7 @@ Backward-compatible expand/migrate/contract changes are mandatory when a rolling
 ## Health and rollback
 
 - `/health/live` confirms the process is responsive and reports version/commit.
-- `/health/ready` returns 200 only when MongoDB is connected; load balancers remove 503 replicas.
+- `/health/ready` returns 200 only when PostgreSQL answers a ping; load balancers remove 503 replicas.
 - `/health/startup` is the slow-start gate, `/health/dependencies` reports required and optional providers, and bearer-protected `/metrics` supports Prometheus scraping.
 - Rollback re-points traffic to the previous image digest and previous compatible web release.
 - Destructive migrations require a restore/reconciliation procedure and are never coupled to a same-step application deployment.
@@ -49,7 +49,7 @@ Backward-compatible expand/migrate/contract changes are mandatory when a rolling
 
 ## Backups and recovery
 
-- Managed continuous MongoDB backup with daily restore verification in a non-production account.
+- Neon point-in-time restore plus a portable `pg_dump` backup (`pnpm db:backup`) verified with `pnpm db:backup:verify`.
 - Object versioning and lifecycle policies; cross-account copy for critical customer assets.
 - Infrastructure/configuration and index definitions stored in version control.
 - Initial targets pending business approval: RPO 15 minutes, RTO 2 hours for the learning core.
@@ -72,4 +72,4 @@ See [RELEASES.md](RELEASES.md) for required GitHub environment configuration and
 
 ## Sites hosting note
 
-The current application is an existing two-service Vite/Express product with MongoDB and app-owned public authentication. It is not a single Sites worker and cannot be safely published as a static-only site without losing the API, database, and session model. Use the container topology above or a platform that supports the two services and managed MongoDB. A future marketing-only surface can be hosted independently on Sites.
+The current application is an existing two-service Vite/Express product with PostgreSQL and app-owned public authentication. It is not a single Sites worker and cannot be safely published as a static-only site without losing the API, database, and session model. Use the container topology above or a platform that supports the two services and managed PostgreSQL (Neon). A future marketing-only surface can be hosted independently on Sites.

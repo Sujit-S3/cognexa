@@ -1,6 +1,6 @@
 import { NextFunction, Request, Response } from 'express'
 import { AppError } from '../utils/AppError'
-import { UserRole } from '../models/user.model'
+import type { UserRole } from '../domain/types'
 
 // Global-role gate (e.g. admin-only routes). For per-course instructor/ownership checks, use
 // utils/courseAccess.ts against the loaded Course document instead — course privilege is

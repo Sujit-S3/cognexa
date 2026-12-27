@@ -23,7 +23,7 @@ These are starting points. Collect representative production data before tying c
 ## Required external monitors
 
 - HTTPS blackbox checks for web, API liveness, readiness, login, catalog, and a safe lesson read.
-- MongoDB Atlas and Redis provider integrations/exporters.
+- Neon PostgreSQL and Redis provider integrations/exporters.
 - Kubernetes state metrics and node/container metrics.
 - CDN/WAF analytics, DNS, certificate, and origin health.
 - Queue age/dead-letter dashboards after durable workers are implemented.

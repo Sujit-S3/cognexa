@@ -1,5 +1,4 @@
 import './config/instrumentation'
-import { createApp } from './app'
 import { env } from './config/env'
 import { connectDatabase, disconnectDatabase } from './db/client'
 import { logger } from './config/logger'
@@ -10,6 +9,9 @@ async function bootstrap(): Promise<void> {
   await connectDatabase()
   await connectRedis()
 
+  // Import after Redis connects: route modules construct distributed rate-limit stores
+  // at module scope, and those stores load their Redis scripts immediately.
+  const { createApp } = await import('./app')
   const app = createApp()
   const server = app.listen(env.PORT, () => {
     logger.info(`Cognexa server listening on port ${env.PORT} (${env.NODE_ENV})`)

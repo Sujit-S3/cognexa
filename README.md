@@ -54,7 +54,9 @@ The full supported surface (and what is deliberately not supported yet) is in
 ## Architecture
 
 A modular-monolith Express API and a route-split React frontend communicating
-over a versioned REST API, managed as a Turborepo monorepo.
+over a versioned REST API, managed as a Turborepo monorepo. The active,
+deployable surface is `web/` plus `Server/src/`; the frozen `Client/`
+directory is a legacy migration reference only — do not run or deploy it.
 
 ```mermaid
 graph TD

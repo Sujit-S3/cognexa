@@ -33,11 +33,7 @@ public final class MainActivity extends Activity {
     page.addView(text("Learn online · prepare offline",16,ACCENT));TextView badge=text("Android companion • test build",13,INK);badge.setPadding(0,dp(4),0,dp(12));page.addView(badge);
     page.addView(text("Online workspace",20,INK));
     page.addView(text("Opens the official live site in a secure browser tab. Online service requires internet and your existing account.",14,INK));
-    page.addView(button("Course catalog",()->open("/catalog")));
-page.addView(button("Sign in",()->open("/auth/login")));
-page.addView(button("Student dashboard",()->open("/dashboard")));
-page.addView(button("Instructor workspace",()->open("/instructor")));
-page.addView(button("Certificate verification",()->open("/")));
+    page.addView(button("Open Cognexa learning site",()->open("/"))); page.addView(text("Use the website’s navigation for catalog, sign-in, dashboard and courses. Direct hosted SPA paths currently return 404.",14,INK));
     page.addView(text("Offline study notes",20,INK));
     page.addView(text("Stored only on this device. Not uploaded or synced. Works without internet.",14,INK));
     notes=new EditText(this); notes.setInputType(android.text.InputType.TYPE_CLASS_TEXT|android.text.InputType.TYPE_TEXT_FLAG_MULTI_LINE|android.text.InputType.TYPE_TEXT_FLAG_CAP_SENTENCES); notes.setHint("Write study notes, goals and questions…"); notes.setMinLines(6);notes.setGravity(Gravity.TOP);notes.setFilters(new android.text.InputFilter[]{new android.text.InputFilter.LengthFilter(20000)}); notes.setText(prefs.getString("note",""));page.addView(notes);

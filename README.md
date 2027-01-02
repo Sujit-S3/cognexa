@@ -117,14 +117,17 @@ SECRET_KEY="your-32-character-secret" docker compose up --build
 
 ## Deployment status
 
-Cognexa is deploy-ready but not yet publicly hosted — I would rather say that
-plainly than link a dead demo. The repository ships multi-stage Docker images,
+Cognexa runs as a small hosted pilot on Render Free:
+[cognexa-avr0.onrender.com](https://cognexa-avr0.onrender.com). Free-tier
+hosting sleeps when idle, so the first load after a quiet period can take a
+while (cold start) — it is a pilot for evaluation, not a production SLA.
+The repository ships multi-stage Docker images,
 Kubernetes base + staging/production overlays, and a single-service hosted
 pilot image (`docker/hosted.Dockerfile`) that serves the built React app and
 the versioned API from one origin, preserving the host-only `HttpOnly`
 SameSite=Lax refresh cookie.
 
-For a free hosted pilot (e.g. Render Free): create a free
+To run your own free hosted pilot (e.g. Render Free): create a free
 [Neon](https://neon.tech) project for PostgreSQL, use an isolated TLS Redis, a
 verified SMTP sender (STARTTLS on port 2525; common SMTP ports are blocked
 there), and dedicated Cloudinary credentials. In Neon, copy the **pooled**
@@ -141,8 +144,7 @@ never in git or chat.
 Keep `REDIS_REQUIRED=true` and `COOKIE_SECURE=true`. Enable `ai_tutor` only
 with a genuine AI gateway URL and key; otherwise leave `FEATURE_FLAGS` empty.
 Deploy a single instance, probe `/health/ready`, then exercise login, reload,
-logout, real email, and uploads before calling it live. Free-tier quotas and
-cold starts make this a small pilot, not a production SLA. Full detail:
+logout, real email, and uploads before relying on it. Full detail:
 [docs/DEPLOYMENT.md](docs/DEPLOYMENT.md) and
 [docs/PRODUCTION_READINESS.md](docs/PRODUCTION_READINESS.md).
 
